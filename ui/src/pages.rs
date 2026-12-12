@@ -160,7 +160,7 @@ pub fn landing_page(ui: &Ui) -> String {
          <div class=\"mini\">{}</div><div class=\"tag\">{}</div></div></div></div></section>\
          <section class=\"wrap\" style=\"padding-top:64px\"><h2 class=\"title\" style=\"text-align:center;font-size:2rem;font-weight:600;margin:0 0 32px\">{}</h2>\
          <div class=\"steps4\">{}</div>\
-         <div class=\"cta\"><div><h2>{}</h2><p>{}</p></div><a class=\"btn light big\" href=\"/start\">{} &rarr;</a></div></section></main>",
+         <div class=\"cta\"><div><h2>{}</h2><p>{}</p></div><a class=\"btn light big\" href=\"/start\">{} &rarr;</a></div><div class=\"after-cta\"></div></section></main>",
         t(l, "lp_h1a"),
         t(l, "lp_h1b"),
         t(l, "lp_sub"),
