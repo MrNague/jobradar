@@ -288,6 +288,10 @@ async fn set_language(headers: HeaderMap, Query(query): Query<LangQuery>) -> Res
     (AppendHeaders(cookies), Redirect::to(&back)).into_response()
 }
 
+async fn landing(headers: HeaderMap) -> Html<String> {
+    Html(pages::landing_page(&ui_from(&headers)))
+}
+
 async fn onboarding(headers: HeaderMap) -> Html<String> {
     Html(pages::onboarding_page(&ui_from(&headers), "", "", None))
 }
@@ -471,9 +475,9 @@ async fn main() {
     };
 
     let app = Router::new()
-        .route("/", get(onboarding))
+        .route("/", get(landing))
         .route("/lang", get(set_language))
-        .route("/start", post(start))
+        .route("/start", get(onboarding).post(start))
         .route("/cv-extract", post(cv_extract))
         .route("/s/:sid", get(radar))
         .route("/s/:sid/ranking", get(ranking))

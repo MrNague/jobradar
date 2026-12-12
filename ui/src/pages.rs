@@ -26,7 +26,7 @@ fn step_links(w: &Where) -> [Option<String>; 5] {
         _ => None,
     };
     let letter = job.as_ref().map(|j| format!("{j}/letter"));
-    [Some("/".to_string()), session, ranking, job, letter]
+    [Some("/start".to_string()), session, ranking, job, letter]
 }
 
 fn location_box(ui: &Ui) -> String {
@@ -57,7 +57,7 @@ fn location_box(ui: &Ui) -> String {
     )
 }
 
-fn sidebar(ui: &Ui, w: &Where) -> String {
+fn header(ui: &Ui, w: &Where) -> String {
     let l = ui.lang;
     const KEYS: [&str; 5] = ["nav_profile", "nav_radar", "nav_ranking", "nav_cv", "nav_letter"];
     let links = step_links(w);
@@ -73,33 +73,135 @@ fn sidebar(ui: &Ui, w: &Where) -> String {
             None => items.push_str(&format!("<li><span class=\"off\">{name}</span></li>")),
         }
     }
+    let button = if w.step == 0 { "lp_cta" } else { "new_search" };
     format!(
-        "<aside class=\"side\"><div class=\"logo\">JobRadar</div>\
-         <a class=\"new\" href=\"/\">+ {}</a>\
-         <nav aria-label=\"Steps\"><ul class=\"nav\">{items}</ul></nav>{}\
-         <div class=\"privacy\">{}</div></aside>",
-        t(l, "new_search"),
-        location_box(ui),
-        t(l, "privacy")
+        "<header class=\"top\"><div class=\"wrap bar\"><a class=\"brand\" href=\"/\">Job<span>Radar</span></a>\
+         <nav class=\"nav\" aria-label=\"Steps\"><ul>{items}</ul></nav>\
+         <a class=\"btn small\" href=\"/start\">{}</a></div></header>",
+        t(l, button)
     )
 }
 
-pub fn shell(ui: &Ui, w: &Where, title: &str, body: &str) -> String {
+fn footer(ui: &Ui) -> String {
+    let l = ui.lang;
+    format!(
+        "<footer class=\"foot\"><div class=\"wrap\"><div class=\"cols\"><div>\
+         <a class=\"brand\" href=\"/\">Job<span>Radar</span></a>\
+         <div class=\"privacy\">{}</div>{}</div>\
+         <div><h4>{}</h4><a href=\"/start\">{}</a><a href=\"/start\">{}</a><a href=\"/start\">{}</a><a href=\"/start\">{}</a></div>\
+         <div><h4>{}</h4><a href=\"https://portfolio.naguepc.de\" target=\"_blank\" rel=\"noopener noreferrer\">{} MrNague</a>\
+         <span>JustCode-KL</span></div></div>\
+         <div class=\"copy\">&copy; 2026 JobRadar</div></div></footer>",
+        t(l, "privacy"),
+        location_box(ui),
+        t(l, "lp_tools"),
+        t(l, "nav_profile"),
+        t(l, "nav_ranking"),
+        t(l, "nav_cv"),
+        t(l, "nav_letter"),
+        t(l, "ft_project"),
+        t(l, "ft_built")
+    )
+}
+
+fn page(ui: &Ui, w: &Where, title: &str, inner: &str) -> String {
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{} - JobRadar</title><style>{}</style></head><body>\
-         <div class=\"app\">{}<main class=\"main\">{}</main></div>\
+         <title>{} - JobRadar</title><style>{}</style></head><body>{}{}{}\
          <div class=\"overlay\" id=\"overlay\" role=\"status\"><div><div class=\"spin\"></div>\
-         <p id=\"overlay-text\"></p></div></div>\
-         <script>{}</script></body></html>",
+         <p id=\"overlay-text\"></p></div></div><script>{}</script></body></html>",
         ui.lang.code(),
         esc(title),
         CSS,
-        sidebar(ui, w),
-        body,
+        header(ui, w),
+        inner,
+        footer(ui),
         JS
     )
+}
+
+/// A flow page: the content sits in a centred container.
+pub fn shell(ui: &Ui, w: &Where, title: &str, body: &str) -> String {
+    page(ui, w, title, &format!("<main class=\"main\"><div class=\"wrap\">{}</div></main>", body))
+}
+
+// ---- landing page ----------------------------------------------------------
+
+fn sample_row(l: Lang, name: &str, company: &str, place: &str, percent: u32) -> String {
+    format!(
+        "<div class=\"it\"><div><strong>{}</strong><span class=\"s\">{} &middot; {}</span></div>{}</div>",
+        esc(name),
+        esc(company),
+        esc(place),
+        stars(l, percent, false)
+    )
+}
+
+pub fn landing_page(ui: &Ui) -> String {
+    let l = ui.lang;
+    let w = Where { step: 0, sid: None, pid: None };
+    let rows = format!(
+        "{}{}",
+        sample_row(l, "Working Student AI Engineer", "MrNague", "Remote", 92),
+        sample_row(l, "Werkstudent Software Development", "JustCode-KL", "Kaiserslautern", 81)
+    );
+    let paper = "<div class=\"paper\"><i></i><i></i><i></i><i></i><i></i><i></i></div>";
+    let inner = format!(
+        "<main><section class=\"hero\"><div class=\"wrap\"><h1>{}<br><em>{}</em></h1><p>{}</p>\
+         <a class=\"btn big\" href=\"/start\">{} &rarr;</a></div></section>\
+         <section class=\"band\"><div class=\"wrap\"><h2 class=\"title\">{}</h2>\
+         <div class=\"tools\"><div class=\"tool blue\"><h3>{}</h3><p>{}</p><a class=\"go\" href=\"/start\">{} &rarr;</a>\
+         <div class=\"papers\" aria-hidden=\"true\">{paper}{paper}{paper}</div><span class=\"pill\"><b>&#9733;</b> ATS</span></div>\
+         <div class=\"tool\"><h3>{}</h3><p>{}</p><a class=\"go\" href=\"/start\">{} &rarr;</a>\
+         <div class=\"papers\" aria-hidden=\"true\">{paper}{paper}</div></div></div>\
+         <div class=\"tools second\"><div class=\"tool\"><h3>{}</h3><p>{}</p><a class=\"go\" href=\"/start\">{} &rarr;</a></div>\
+         <div class=\"tool black\"><h3>{}</h3><p>{}</p><a class=\"go\" href=\"/start\">{} &rarr;</a>\
+         <div class=\"mini\">{}</div><div class=\"tag\">{}</div></div></div></div></section>\
+         <section class=\"wrap\" style=\"padding-top:64px\"><h2 class=\"title\" style=\"text-align:center;font-size:2rem;font-weight:600;margin:0 0 32px\">{}</h2>\
+         <div class=\"steps4\">{}</div>\
+         <div class=\"cta\"><div><h2>{}</h2><p>{}</p></div><a class=\"btn light big\" href=\"/start\">{} &rarr;</a></div></section></main>",
+        t(l, "lp_h1a"),
+        t(l, "lp_h1b"),
+        t(l, "lp_sub"),
+        t(l, "lp_cta"),
+        t(l, "lp_tools"),
+        t(l, "lp_t1"),
+        t(l, "lp_t1p"),
+        t(l, "lp_t1l"),
+        t(l, "nav_letter"),
+        t(l, "lp_t2p"),
+        t(l, "lp_t2l"),
+        t(l, "lp_jobs"),
+        t(l, "lp_jobsp"),
+        t(l, "ob_go"),
+        t(l, "nav_ranking"),
+        t(l, "lp_rankp"),
+        t(l, "lp_rankl"),
+        rows,
+        t(l, "lp_example"),
+        t(l, "lp_how"),
+        step_cards(l),
+        t(l, "lp_banner"),
+        t(l, "lp_bannerp"),
+        t(l, "lp_cta")
+    );
+    page(ui, &w, "JobRadar", &inner)
+}
+
+fn step_cards(l: Lang) -> String {
+    [("lp_s1", "lp_s1p"), ("lp_s2", "lp_s2p"), ("lp_s3", "lp_s3p"), ("lp_s4", "lp_s4p")]
+        .iter()
+        .enumerate()
+        .map(|(i, (title, text))| {
+            format!(
+                "<div class=\"card\"><b>{}</b><h3>{}</h3><p class=\"hint\" style=\"margin:6px 0 0\">{}</p></div>",
+                i + 1,
+                t(l, title),
+                t(l, text)
+            )
+        })
+        .collect()
 }
 
 fn chips(items: &[String], class: &str) -> String {
@@ -281,7 +383,7 @@ pub fn radar_page(ui: &Ui, info: &SessionInfo) -> String {
     } else {
         body.push_str(&format!(
             "<section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><p>{}</p>\
-             <a class=\"btn\" href=\"/\">{}</a></section>",
+             <a class=\"btn\" href=\"/start\">{}</a></section>",
             t(l, "rd_none_h"),
             t(l, "rd_none_p"),
             t(l, "rd_change")
@@ -630,6 +732,19 @@ mod tests {
     }
 
     #[test]
+    fn landing_page_has_the_sections_and_only_labelled_examples() {
+        let page = landing_page(&ui(Lang::En));
+        assert!(page.contains("Find your next job"));
+        assert!(page.contains("MrNague"));
+        assert!(page.contains("JustCode-KL"));
+        assert!(page.contains("Example, not real postings"));
+        assert!(page.contains("href=\"/start\""));
+        assert!(!page.contains("reviews"));
+        assert!(landing_page(&ui(Lang::Fr)).contains("Trouve ton prochain emploi"));
+        assert!(landing_page(&ui(Lang::De)).contains("Finde deinen nächsten Job"));
+    }
+
+    #[test]
     fn language_changes_the_words_and_the_html_lang() {
         let fr = onboarding_page(&ui(Lang::Fr), "", "", None);
         assert!(fr.contains("<html lang=\"fr\">"));
@@ -650,6 +765,7 @@ mod tests {
         let first = onboarding_page(&ui(Lang::En), "", "", None);
         assert!(first.contains("class=\"off\""));
         assert!(!first.contains("href=\"/s/"));
+        assert!(first.contains("href=\"/start\""));
         let ranking = ranking_page(
             &ui(Lang::En),
             "abc",
