@@ -30,6 +30,11 @@ cargo run
 
 Open http://127.0.0.1:3000.
 
+For the guided flow you only need `pip install -e ".[api]"` and the two commands above
+(no profile or SMTP settings). Without a connection to the job board, JobRadar says so
+and shows the example postings instead. Reading a PDF CV needs `pypdf` (part of the `api` extra).
+The older e-mail editor is at http://127.0.0.1:3000/classic.
+
 ## How sending works
 
 1. Open a posting and press "Write it for me".

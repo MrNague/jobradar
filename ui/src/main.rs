@@ -5,6 +5,9 @@
 //! into HTML pages, and sends your choices back. Nothing leaves your computer
 //! except the e-mail you confirm.
 //!
+//! The guided flow (profile, radar, ranking, CV and ATS, letter) is in `pages.rs`;
+//! the older single-page list with the send-by-e-mail editor lives under /classic.
+//!
 //! Environment variables:
 //!   JOBRADAR_API  address of the Python API   (default http://127.0.0.1:8000)
 //!   JOBRADAR_UI   address this server listens on (default 127.0.0.1:3000)
@@ -12,20 +15,24 @@
 mod api;
 mod form;
 mod html;
+mod pages;
 mod text;
+mod theme;
 
 use std::env;
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Json, Router};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::api::{Api, ApiError};
 use crate::form::Form;
+use crate::text::urlenc;
 use crate::html::EditorValues;
 
 /// Shared by every request. `Clone` is cheap: the HTTP client is reference counted.
@@ -211,6 +218,162 @@ async fn send(
     Ok(Html(html::sent_page(&sent)))
 }
 
+
+// ---- the guided flow ---------------------------------------------------------
+//
+// Every page of the flow lives under /s/<session>. GET routes only read.
+// POST routes check the Origin header first (see `guard`).
+
+async fn onboarding() -> Html<String> {
+    Html(pages::onboarding_page("", "", None))
+}
+
+/// Receives the CV and the description, lets the API search, then opens the radar.
+async fn start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, UiError> {
+    guard(&state, &headers)?;
+    let form = Form::parse(&body);
+    let cv = form.text("cv_text").replace("\r\n", "\n");
+    let description = form.text("description").replace("\r\n", "\n");
+    match state.api.create_session(&cv, &description).await {
+        Ok(info) => Ok(Redirect::to(&format!("/s/{}", urlenc(&info.id))).into_response()),
+        // The input is not valid (CV too short...): show the first page again, text kept.
+        Err(ApiError::Status {
+            status: 400,
+            message,
+        }) => Ok(Html(pages::onboarding_page(&cv, &description, Some(&message))).into_response()),
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// The browser sends the CV file here (name + base64); the API reads it and
+/// answers with its text, which fills the text box.
+async fn cv_extract(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(err) = guard(&state, &headers) {
+        return (err.status, Json(json!({ "error": err.message }))).into_response();
+    }
+    match state.api.extract_cv(body.to_vec()).await {
+        Ok(value) => Json(value).into_response(),
+        Err(ApiError::Status { status, message }) => (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+            Json(json!({ "error": message })),
+        )
+            .into_response(),
+        Err(other) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": other.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn radar(
+    State(state): State<AppState>,
+    Path(sid): Path<String>,
+) -> Result<Html<String>, UiError> {
+    let info = state.api.session(&sid).await?;
+    Ok(Html(pages::radar_page(&info)))
+}
+
+#[derive(Deserialize)]
+struct RankingQuery {
+    all: Option<String>,
+}
+
+async fn ranking(
+    State(state): State<AppState>,
+    Path(sid): Path<String>,
+    Query(query): Query<RankingQuery>,
+) -> Result<Html<String>, UiError> {
+    let all = query.all.as_deref() == Some("1");
+    let ranking = state.api.ranking(&sid, all).await?;
+    Ok(Html(pages::ranking_page(&sid, &ranking, all)))
+}
+
+async fn job(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+) -> Result<Html<String>, UiError> {
+    let posting = state.api.session_posting(&sid, &pid).await?;
+    Ok(Html(pages::job_page(&sid, &posting, None)))
+}
+
+/// Saves the pasted description, then shows the CV analysis.
+async fn save_text(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, UiError> {
+    guard(&state, &headers)?;
+    let form = Form::parse(&body);
+    let text = form.text("text").replace("\r\n", "\n");
+    match state.api.paste_text(&sid, &pid, &text).await {
+        Ok(_) => Ok(Redirect::to(&format!("/s/{}/p/{}/cv", urlenc(&sid), urlenc(&pid))).into_response()),
+        Err(ApiError::Status {
+            status: 400,
+            message,
+        }) => {
+            let posting = state.api.session_posting(&sid, &pid).await?;
+            Ok(Html(pages::job_page(&sid, &posting, Some(&message))).into_response())
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
+async fn cv_analysis(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+) -> Result<Response, UiError> {
+    match state.api.ats(&sid, &pid).await {
+        Ok(report) => {
+            let posting = state.api.session_posting(&sid, &pid).await?;
+            Ok(Html(pages::ats_page(&sid, &pid, &posting.title, &report)).into_response())
+        }
+        // No description pasted yet: go back to the page that asks for it.
+        Err(ApiError::Status { status: 400, .. }) => Ok(Redirect::to(&format!(
+            "/s/{}/p/{}",
+            urlenc(&sid),
+            urlenc(&pid)
+        ))
+        .into_response()),
+        Err(other) => Err(other.into()),
+    }
+}
+
+async fn letter_form(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+) -> Result<Html<String>, UiError> {
+    let form = state.api.letter_form(&sid, &pid).await?;
+    Ok(Html(pages::letter_page(&sid, &pid, &form, None)))
+}
+
+/// Builds the letter from the fields the user filled in. Nothing is sent.
+async fn write_flow_letter(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Html<String>, UiError> {
+    guard(&state, &headers)?;
+    let form = Form::parse(&body);
+    let mut fields = std::collections::HashMap::new();
+    for (key, value) in form.entries() {
+        fields.insert(key.clone(), value.replace("\r\n", "\n"));
+    }
+    let out = state.api.write_letter(&sid, &pid, &fields).await?;
+    let blank = state.api.letter_form(&sid, &pid).await?;
+    Ok(Html(pages::letter_page(&sid, &pid, &blank, Some(&out))))
+}
+
 #[tokio::main]
 async fn main() {
     let api_base = env::var("JOBRADAR_API").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string());
@@ -222,12 +385,22 @@ async fn main() {
     };
 
     let app = Router::new()
-        .route("/", get(home))
+        .route("/", get(onboarding))
+        .route("/start", post(start))
+        .route("/cv-extract", post(cv_extract))
+        .route("/s/:sid", get(radar))
+        .route("/s/:sid/ranking", get(ranking))
+        .route("/s/:sid/p/:pid", get(job))
+        .route("/s/:sid/p/:pid/text", post(save_text))
+        .route("/s/:sid/p/:pid/cv", get(cv_analysis))
+        .route("/s/:sid/p/:pid/letter", get(letter_form).post(write_flow_letter))
+        .route("/classic", get(home))
         .route("/posting/:id", get(show_posting))
         .route("/posting/:id/letter", post(write_letter))
         .route("/posting/:id/edit", post(edit))
         .route("/posting/:id/preview", post(preview))
         .route("/send", post(send))
+        .layer(DefaultBodyLimit::max(8_000_000))
         .with_state(state);
 
     let listener = match tokio::net::TcpListener::bind(&ui_addr).await {

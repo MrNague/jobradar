@@ -115,9 +115,20 @@ docker run -p 8000:8000 jobradar
 
 ## Web interface (Rust)
 
-`ui/` is a web interface written in Rust (axum). It talks to the Python API, shows the postings
-with their fit, writes the e-mail, lets you edit it, previews exactly what will be sent, and
-sends only when you press "Ok, send this e-mail". See [`ui/README.md`](ui/README.md).
+`ui/` is a web interface written in Rust (axum). It talks to the Python API. See [`ui/README.md`](ui/README.md).
+
+The home page is a guided flow in five steps:
+
+1. **Profile**: you give your CV (PDF, TXT or pasted text) and a few lines about what you want.
+2. **Radar**: JobRadar turns your words into searches on the Bundesagentur job board and lists what it finds.
+3. **Ranking**: if you agree, it ranks the postings from most to least compatible with your profile.
+4. **CV and ATS**: you paste the description of a posting; JobRadar shows which of its keywords your CV
+   contains, which it lacks, and what to change. It never invents a skill: a missing word is only
+   suggested for your CV if you said you have it.
+5. **Cover letter**: a form with fields you fill in; the letter is built from your own words.
+
+Nothing is sent to an employer in this flow. The older page that previews and sends an e-mail
+is still available at `/classic`.
 
 The same steps are available without the interface through `src/jobradar/service.py`, which both
 the API and the interface rely on.

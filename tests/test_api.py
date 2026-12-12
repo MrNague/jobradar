@@ -73,3 +73,40 @@ class ApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(TestClient is None, "fastapi and httpx are not installed")
+class FlowApiTests(unittest.TestCase):
+    CV = "Pascal Nague pascal@example.org Python PyTorch Docker RAG LLM Informatik Bachelor. " * 3
+    DESC = "Werkstudent in Kassel, 20 Stunden, KI und Python"
+
+    def setUp(self):
+        from jobradar.api import create_app
+        from jobradar.workspace import Workspace
+
+        postings = load_postings(DATA)
+        self.client = TestClient(create_app(JobIndex(postings), workspace=Workspace(lambda q, p: postings)))
+
+    def test_whole_flow(self):
+        created = self.client.post("/sessions", json={"cv_text": self.CV, "description": self.DESC})
+        self.assertEqual(created.status_code, 200)
+        sid = created.json()["id"]
+        rows = self.client.get(f"/sessions/{sid}/ranking").json()["rows"]
+        self.assertTrue(rows)
+        pid = rows[0]["id"]
+        self.assertEqual(self.client.get(f"/sessions/{sid}/postings/{pid}/ats").status_code, 400)
+        text = "Werkstudent KI. Python und LLM, Docker, SQL. " * 5
+        self.assertEqual(self.client.put(f"/sessions/{sid}/postings/{pid}/text", json={"text": text}).status_code, 200)
+        self.assertIn("score", self.client.get(f"/sessions/{sid}/postings/{pid}/ats").json())
+        form = self.client.get(f"/sessions/{sid}/postings/{pid}/letter-form").json()
+        self.assertTrue(form["fields"])
+        letter = self.client.post(f"/sessions/{sid}/postings/{pid}/letter", json={"fields": {"sender": "P"}})
+        self.assertIn("missing", letter.json())
+
+    def test_errors(self):
+        self.assertEqual(self.client.get("/sessions/nope").status_code, 404)
+        self.assertEqual(self.client.post("/sessions", json={"cv_text": "x", "description": "y"}).status_code, 400)
+        self.assertEqual(self.client.post("/cv/extract", json={"filename": "a.txt", "data_base64": "!!"}).status_code, 400)
+        import base64
+        ok = self.client.post("/cv/extract", json={"filename": "a.txt", "data_base64": base64.b64encode(b"hello").decode()})
+        self.assertEqual(ok.json()["text"], "hello")

@@ -268,3 +268,310 @@ impl Api {
         self.get("/attachments", &[]).await
     }
 }
+
+// ---- the guided flow: CV + description -> ranking -> ATS -> letter ----
+
+#[derive(Debug, Deserialize, Default)]
+pub struct Understood {
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub place: String,
+    #[serde(default)]
+    pub hours: u32,
+    #[serde(default)]
+    pub remote_ok: bool,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Listed {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SessionInfo {
+    pub id: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub notice: String,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub queries: Vec<String>,
+    #[serde(default)]
+    pub understood: Understood,
+    /// Only present in the overview, not right after creation.
+    #[serde(default)]
+    pub postings: Vec<Listed>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RankRow {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub url: String,
+    pub percent: u32,
+    #[serde(default)]
+    pub matched: Vec<String>,
+    #[serde(default)]
+    pub gaps: Vec<String>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default)]
+    pub reasons: Vec<String>,
+    #[serde(default)]
+    pub has_text: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Ranking {
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub hidden: u32,
+    #[serde(default)]
+    pub notice: String,
+    #[serde(default)]
+    pub rows: Vec<RankRow>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PostingView {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub has_text: bool,
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default)]
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Check {
+    pub label: String,
+    pub ok: bool,
+    #[serde(default)]
+    pub tip: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AtsReport {
+    pub score: u32,
+    #[serde(default)]
+    pub found: Vec<String>,
+    #[serde(default)]
+    pub missing_tech: Vec<String>,
+    #[serde(default)]
+    pub add_to_cv: Vec<String>,
+    #[serde(default)]
+    pub gaps: Vec<String>,
+    #[serde(default)]
+    pub missing_other: Vec<String>,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    #[serde(default)]
+    pub tips: Vec<String>,
+    #[serde(default)]
+    pub summary_suggestion: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PostingRef {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub company: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FieldSpec {
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub hint: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub value: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LetterForm {
+    pub posting: PostingRef,
+    #[serde(default)]
+    pub fields: Vec<FieldSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LetterOut {
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub missing: Vec<String>,
+    pub posting: PostingRef,
+    #[serde(default)]
+    pub fields: Vec<FieldSpec>,
+}
+
+#[derive(Serialize)]
+struct SessionRequest<'a> {
+    cv_text: &'a str,
+    description: &'a str,
+}
+
+#[derive(Serialize)]
+struct TextRequest<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct FieldsRequest<'a> {
+    fields: &'a std::collections::HashMap<String, String>,
+}
+
+impl Api {
+    async fn put<T: DeserializeOwned, B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ApiError> {
+        let response = self
+            .client
+            .put(format!("{}{}", self.base, path))
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        self.read(response).await
+    }
+
+    /// Forwards the browser's JSON (file name + base64 data) untouched; the
+    /// Python side reads the file and answers with its text.
+    pub async fn extract_cv(&self, body: Vec<u8>) -> Result<serde_json::Value, ApiError> {
+        let response = self
+            .client
+            .post(format!("{}/cv/extract", self.base))
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        self.read(response).await
+    }
+
+    pub async fn create_session(
+        &self,
+        cv_text: &str,
+        description: &str,
+    ) -> Result<SessionInfo, ApiError> {
+        self.post(
+            "/sessions",
+            &SessionRequest {
+                cv_text,
+                description,
+            },
+        )
+        .await
+    }
+
+    pub async fn session(&self, sid: &str) -> Result<SessionInfo, ApiError> {
+        self.get(&format!("/sessions/{}", urlenc(sid)), &[]).await
+    }
+
+    pub async fn ranking(&self, sid: &str, include_poor: bool) -> Result<Ranking, ApiError> {
+        let poor = include_poor.to_string();
+        self.get(
+            &format!("/sessions/{}/ranking", urlenc(sid)),
+            &[("include_poor", poor.as_str())],
+        )
+        .await
+    }
+
+    pub async fn session_posting(&self, sid: &str, pid: &str) -> Result<PostingView, ApiError> {
+        self.get(
+            &format!("/sessions/{}/postings/{}", urlenc(sid), urlenc(pid)),
+            &[],
+        )
+        .await
+    }
+
+    pub async fn paste_text(
+        &self,
+        sid: &str,
+        pid: &str,
+        text: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.put(
+            &format!("/sessions/{}/postings/{}/text", urlenc(sid), urlenc(pid)),
+            &TextRequest { text },
+        )
+        .await
+    }
+
+    pub async fn ats(&self, sid: &str, pid: &str) -> Result<AtsReport, ApiError> {
+        self.get(
+            &format!("/sessions/{}/postings/{}/ats", urlenc(sid), urlenc(pid)),
+            &[],
+        )
+        .await
+    }
+
+    pub async fn letter_form(&self, sid: &str, pid: &str) -> Result<LetterForm, ApiError> {
+        self.get(
+            &format!(
+                "/sessions/{}/postings/{}/letter-form",
+                urlenc(sid),
+                urlenc(pid)
+            ),
+            &[],
+        )
+        .await
+    }
+
+    pub async fn write_letter(
+        &self,
+        sid: &str,
+        pid: &str,
+        fields: &std::collections::HashMap<String, String>,
+    ) -> Result<LetterOut, ApiError> {
+        self.post(
+            &format!("/sessions/{}/postings/{}/letter", urlenc(sid), urlenc(pid)),
+            &FieldsRequest { fields },
+        )
+        .await
+    }
+}

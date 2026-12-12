@@ -46,7 +46,7 @@ pub fn layout(title: &str, body: &str) -> String {
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{}</title><style>{}</style></head>\
-         <body><header><a href=\"/\">JobRadar</a></header><main>{}</main></body></html>",
+         <body><header><a href=\"/classic\">JobRadar</a></header><main>{}</main></body></html>",
         esc(title),
         STYLE,
         body
@@ -92,7 +92,7 @@ pub fn dashboard_page(
     hits: Option<&[SearchHit]>,
 ) -> String {
     let mut body = format!(
-        "<form method=\"get\" action=\"/\" class=\"bar\">\
+        "<form method=\"get\" action=\"/classic\" class=\"bar\">\
          <input name=\"q\" value=\"{}\" placeholder=\"Ask a question about the postings\">\
          <label style=\"display:inline;font-weight:400\"><input type=\"checkbox\" name=\"all\" value=\"1\"{}> show non-technical postings</label>\
          <button type=\"submit\">Search</button></form>",
@@ -307,7 +307,7 @@ pub fn preview_page(p: &Posting, v: &EditorValues, preview: &Preview) -> String 
 pub fn sent_page(sent: &Sent) -> String {
     let body = format!(
         "<h1>Sent</h1><p>Your application was sent to <b>{}</b>.</p>\
-         <p><a href=\"/\">Back to the list</a></p>",
+         <p><a href=\"/classic\">Back to the list</a></p>",
         esc(&sent.to)
     );
     layout("Sent", &body)
@@ -315,7 +315,7 @@ pub fn sent_page(sent: &Sent) -> String {
 
 pub fn error_page(message: &str) -> String {
     let body = format!(
-        "<h1>Something went wrong</h1><p class=\"err\">{}</p><p><a href=\"/\">Back to the list</a></p>",
+        "<h1>Something went wrong</h1><p class=\"err\">{}</p><p><a href=\"/classic\">Back to the list</a></p>",
         esc(message)
     );
     layout("Error", &body)

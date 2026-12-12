@@ -27,6 +27,11 @@ impl Form {
         self.get(key).unwrap_or("").to_string()
     }
 
+    /// Every (key, value) pair, in order.
+    pub fn entries(&self) -> &[(String, String)] {
+        &self.pairs
+    }
+
     /// Every value for a key, in order.
     pub fn all(&self, key: &str) -> Vec<String> {
         self.pairs

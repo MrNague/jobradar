@@ -14,8 +14,9 @@ authors = [{ name = "Pascal Nague" }]
 dependencies = []
 
 [project.optional-dependencies]
-api = ["fastapi>=0.110", "uvicorn>=0.29"]
-dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29"]
+api = ["fastapi>=0.110", "uvicorn>=0.29", "pypdf>=4"]
+pdf = ["pypdf>=4"]
+dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29", "pypdf>=4"]
 
 [project.scripts]
 jobradar = "jobradar.cli:main"

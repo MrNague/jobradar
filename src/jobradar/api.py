@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 
 from fastapi import FastAPI, HTTPException, Query
@@ -9,7 +11,9 @@ from . import __version__
 from .index import JobIndex
 from .matching import rank
 from .models import Profile
+from .cvtext import CvError, extract_cv_text
 from .service import JobRadarService, ServiceError
+from .workspace import Workspace
 
 _STATUS = {"not_found": 404, "invalid": 400, "conflict": 409, "unavailable": 503}
 
@@ -29,6 +33,24 @@ class SendRequest(BaseModel):
     preview_id: str
 
 
+class CvUpload(BaseModel):
+    filename: str
+    data_base64: str
+
+
+class SessionRequest(BaseModel):
+    cv_text: str
+    description: str
+
+
+class TextRequest(BaseModel):
+    text: str
+
+
+class LetterFields(BaseModel):
+    fields: dict[str, str] = Field(default_factory=dict)
+
+
 def _call(function, *args, **kwargs):
     try:
         return function(*args, **kwargs)
@@ -37,7 +59,10 @@ def _call(function, *args, **kwargs):
 
 
 def create_app(
-    index: JobIndex, profile: Profile | None = None, service: JobRadarService | None = None
+    index: JobIndex,
+    profile: Profile | None = None,
+    service: JobRadarService | None = None,
+    workspace: Workspace | None = None,
 ) -> FastAPI:
     app = FastAPI(title="JobRadar", version=__version__)
     if service is None and profile is not None:
@@ -127,5 +152,55 @@ def create_app(
     @app.get("/attachments")
     def attachments() -> list[str]:
         return need_service().attachments()
+
+    def need_workspace() -> Workspace:
+        if workspace is None:
+            raise HTTPException(status_code=400, detail="no workspace configured")
+        return workspace
+
+    # ---- the guided flow: CV + description -> ranking -> ATS -> letter ----
+
+    @app.post("/cv/extract")
+    def cv_extract(request: CvUpload) -> dict:
+        try:
+            data = base64.b64decode(request.data_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=400, detail="the file could not be decoded") from None
+        try:
+            return {"text": extract_cv_text(request.filename, data)}
+        except CvError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from None
+
+    @app.post("/sessions")
+    def create_session(request: SessionRequest) -> dict:
+        return _call(need_workspace().create, request.cv_text, request.description)
+
+    @app.get("/sessions/{sid}")
+    def session_overview(sid: str) -> dict:
+        return _call(need_workspace().overview, sid)
+
+    @app.get("/sessions/{sid}/ranking")
+    def session_ranking(sid: str, include_poor: bool = False) -> dict:
+        return _call(need_workspace().ranking, sid, include_poor)
+
+    @app.get("/sessions/{sid}/postings/{pid}")
+    def session_posting(sid: str, pid: str) -> dict:
+        return _call(need_workspace().posting, sid, pid)
+
+    @app.put("/sessions/{sid}/postings/{pid}/text")
+    def session_paste(sid: str, pid: str, request: TextRequest) -> dict:
+        return _call(need_workspace().paste_text, sid, pid, request.text)
+
+    @app.get("/sessions/{sid}/postings/{pid}/ats")
+    def session_ats(sid: str, pid: str) -> dict:
+        return _call(need_workspace().ats, sid, pid)
+
+    @app.get("/sessions/{sid}/postings/{pid}/letter-form")
+    def session_letter_form(sid: str, pid: str) -> dict:
+        return _call(need_workspace().letter_form, sid, pid)
+
+    @app.post("/sessions/{sid}/postings/{pid}/letter")
+    def session_letter(sid: str, pid: str, request: LetterFields) -> dict:
+        return _call(need_workspace().letter, sid, pid, request.fields)
 
     return app
