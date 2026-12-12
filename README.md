@@ -125,7 +125,13 @@ The home page is a guided flow in five steps:
 4. **CV and ATS**: you paste the description of a posting; JobRadar shows which of its keywords your CV
    contains, which it lacks, and what to change. It never invents a skill: a missing word is only
    suggested for your CV if you said you have it.
-5. **Cover letter**: a form with fields you fill in; the letter is built from your own words.
+   Next, **Rewrite my CV**: for every missing requirement JobRadar asks whether you really have the
+   skill. Ticked skills go into the new CV, the others are skipped. The new CV copies your own text under
+   standard headings (contact data first), and you check and correct it before it is used.
+5. **Cover letter**: drafted from the verified CV (motivation, a project of yours, matching skills);
+   you can change every field. The match is computed again on the new CV: from 90 % on, applying is
+   recommended, below it the page warns and lists what is still missing. The "match" is a keyword
+   match against the posting, not a promise about the employer's decision.
 
 The interface starts in English. Pick your country (or a language) in the sidebar and it switches to
 English, French or German. The job board searched is the German one for now, so the country only sets the language.

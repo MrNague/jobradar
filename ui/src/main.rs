@@ -434,6 +434,61 @@ async fn cv_analysis(
     }
 }
 
+/// Step 4b: asks which missing requirements the user really has.
+async fn rewrite_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((sid, pid)): Path<(String, String)>,
+) -> Result<Response, UiError> {
+    let ui = ui_from(&headers);
+    match state.api.with_lang(ui.lang.code()).rewrite_questions(&sid, &pid).await {
+        Ok(q) => Ok(Html(pages::rewrite_questions_page(&ui, &sid, &pid, &q)).into_response()),
+        Err(ApiError::Status { status: 400, .. }) => {
+            Ok(Redirect::to(&format!("/s/{}/p/{}", urlenc(&sid), urlenc(&pid))).into_response())
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// Builds the new CV from the ticked skills. The user checks it on the next page.
+async fn rewrite_run(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Html<String>, UiError> {
+    guard(&state, &headers)?;
+    let ui = ui_from(&headers);
+    let api = state.api.with_lang(ui.lang.code());
+    let form = Form::parse(&body);
+    let have = form.all("have");
+    let result = api.rewrite(&sid, &pid, &have, &form.text("name")).await?;
+    let posting = api.session_posting(&sid, &pid).await?;
+    Ok(Html(pages::rewrite_draft_page(&ui, &sid, &pid, &posting.title, &result)))
+}
+
+/// The user confirmed the CV: store it and go on to the drafted letter.
+async fn rewrite_confirm(
+    State(state): State<AppState>,
+    Path((sid, pid)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, UiError> {
+    guard(&state, &headers)?;
+    let ui = ui_from(&headers);
+    let api = state.api.with_lang(ui.lang.code());
+    let form = Form::parse(&body);
+    let text = form.text("text").replace("\r\n", "\n");
+    match api.confirm_cv(&sid, &pid, &text).await {
+        Ok(_) => Ok(Redirect::to(&format!("/s/{}/p/{}/letter", urlenc(&sid), urlenc(&pid))).into_response()),
+        // Text too short: back to the questions rather than losing the user in an error page.
+        Err(ApiError::Status { status: 400, .. }) => {
+            Ok(Redirect::to(&format!("/s/{}/p/{}/rewrite", urlenc(&sid), urlenc(&pid))).into_response())
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
 async fn letter_form(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -484,6 +539,8 @@ async fn main() {
         .route("/s/:sid/p/:pid", get(job))
         .route("/s/:sid/p/:pid/text", post(save_text))
         .route("/s/:sid/p/:pid/cv", get(cv_analysis))
+        .route("/s/:sid/p/:pid/rewrite", get(rewrite_form).post(rewrite_run))
+        .route("/s/:sid/p/:pid/rewrite/confirm", post(rewrite_confirm))
         .route("/s/:sid/p/:pid/letter", get(letter_form).post(write_flow_letter))
         .route("/classic", get(home))
         .route("/posting/:id", get(show_posting))

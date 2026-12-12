@@ -47,6 +47,11 @@ class TextRequest(BaseModel):
     text: str
 
 
+class RewriteRequest(BaseModel):
+    have: list[str] = Field(default_factory=list)
+    name: str = ""
+
+
 class LetterFields(BaseModel):
     fields: dict[str, str] = Field(default_factory=dict)
 
@@ -194,6 +199,18 @@ def create_app(
     @app.get("/sessions/{sid}/postings/{pid}/ats")
     def session_ats(sid: str, pid: str, lang: str = "en") -> dict:
         return _call(need_workspace().ats, sid, pid, lang)
+
+    @app.get("/sessions/{sid}/postings/{pid}/rewrite")
+    def session_rewrite_questions(sid: str, pid: str, lang: str = "en") -> dict:
+        return _call(need_workspace().rewrite_questions, sid, pid, lang)
+
+    @app.post("/sessions/{sid}/postings/{pid}/rewrite")
+    def session_rewrite(sid: str, pid: str, request: RewriteRequest, lang: str = "en") -> dict:
+        return _call(need_workspace().rewrite, sid, pid, request.have, request.name, lang)
+
+    @app.post("/sessions/{sid}/postings/{pid}/rewrite/confirm")
+    def session_rewrite_confirm(sid: str, pid: str, request: TextRequest, lang: str = "en") -> dict:
+        return _call(need_workspace().confirm_cv, sid, pid, request.text, lang)
 
     @app.get("/sessions/{sid}/postings/{pid}/letter-form")
     def session_letter_form(sid: str, pid: str, lang: str = "en") -> dict:

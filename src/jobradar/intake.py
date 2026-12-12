@@ -101,9 +101,10 @@ def build_intake(cv_text: str, description: str, name: str = "") -> Intake:
     place = find_place(description)
     hours = find_hours(description) or 20
     remote_ok = not _ONSITE_ONLY.search(description)
-    first_line = next((ln.strip() for ln in cv_text.splitlines() if ln.strip()), "")
+    from .cvrewrite import detect_name  # local import: cvrewrite uses find_skills from here
+
     profile = Profile(
-        name=name or (first_line if len(first_line) <= 40 else ""),
+        name=name or detect_name(cv_text),
         summary=f"{description.strip()} {cv_text[:600]}".strip(),
         skills=skills,
         availability_hours=hours,

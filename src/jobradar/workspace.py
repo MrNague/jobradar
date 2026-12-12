@@ -13,7 +13,8 @@ from typing import Callable, Sequence
 from .analysis import analyze
 from .ats import ats_report
 from .index import JobIndex
-from .intake import Intake, build_intake
+from .cvrewrite import build_cv, detect_name, first_project_line, is_german, shown
+from .intake import Intake, build_intake, find_skills
 from .letterform import default_fields, field_specs, render_letter
 from .matching import rank, score_posting
 from .messages import tr
@@ -27,6 +28,7 @@ PostingSource = Callable[[Sequence[str], str], list[JobPosting]]
 MAX_SESSIONS = 20
 MAX_CV_CHARS = 30_000
 MAX_POSTING_CHARS = 30_000
+MATCH_THRESHOLD = 90  # apply only from this keyword match on
 
 
 def live_source(per_query: int = 15, workers: int = 6, fetch_json=None) -> PostingSource:
@@ -66,6 +68,8 @@ class Session:
     pasted: dict[str, str] = field(default_factory=dict)
     letters: dict[str, dict[str, str]] = field(default_factory=dict)
     index: JobIndex | None = None
+    new_cv: dict[str, str] = field(default_factory=dict)
+    have: dict[str, list[str]] = field(default_factory=dict)
 
 
 class Workspace:
@@ -201,15 +205,86 @@ class Workspace:
         report["posting"] = {"id": posting.id, "title": posting.title, "company": posting.company}
         return report
 
+    # ---- rewrite the CV for one posting ---------------------------------
+
+    def _posting_text(self, session: Session, pid: str, lang: str) -> tuple[JobPosting, str]:
+        if pid not in session.pasted:
+            raise ServiceError("invalid", tr(lang, "s_paste_first"))
+        posting = self._posting(session, pid, lang)
+        return posting, f"{posting.title}\n{posting.description}"
+
+    def _match(self, session: Session, cv_text: str, posting_text: str, lang: str) -> dict:
+        report = ats_report(cv_text, posting_text, session.intake.profile, lang)
+        return {"percent": report["score"], "ready": report["score"] >= MATCH_THRESHOLD,
+                "threshold": MATCH_THRESHOLD, "missing": report["missing_tech"]}
+
+    def rewrite_questions(self, sid: str, pid: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        posting, text = self._posting_text(session, pid, lang)
+        report = ats_report(session.cv_text, text, session.intake.profile, lang)
+        name = session.intake.profile.name or detect_name(session.cv_text)
+        return {
+            "posting": {"id": posting.id, "title": posting.title, "company": posting.company},
+            "name": name,
+            "match_before": report["score"],
+            "threshold": MATCH_THRESHOLD,
+            "ask": list(report["gaps"]),          # the user must say whether he has them
+            "auto": list(report["add_to_cv"]),    # he declared them already: they only go into the CV
+            "have": list(session.have.get(pid, [])),
+        }
+
+    def rewrite(self, sid: str, pid: str, have: Sequence[str], name: str = "", lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        posting, text = self._posting_text(session, pid, lang)
+        report = ats_report(session.cv_text, text, session.intake.profile, lang)
+        allowed = set(report["gaps"]) | set(report["add_to_cv"])
+        accepted = [h.strip().lower() for h in have if h.strip().lower() in allowed]  # nothing else can enter the CV
+        confirmed = list(dict.fromkeys(list(report["add_to_cv"]) + accepted))
+        name = name.strip()[:80] or session.intake.profile.name or detect_name(session.cv_text)
+        if name != session.intake.profile.name:
+            session.intake = replace(session.intake, profile=replace(session.intake.profile, name=name))
+            session.letters.pop(pid, None)
+        draft = build_cv(session.cv_text, name, posting.title, confirmed, "de" if is_german(text) else "en")
+        session.new_cv[pid] = draft
+        session.have[pid] = accepted
+        after = self._match(session, draft, text, lang)
+        skipped = [g for g in report["gaps"] if g not in accepted]
+        return {"draft": draft, "match_before": report["score"], "match_after": after["percent"],
+                "ready": after["ready"], "threshold": MATCH_THRESHOLD,
+                "added": [shown(s) for s in confirmed], "skipped": [shown(s) for s in skipped]}
+
+    def confirm_cv(self, sid: str, pid: str, text: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        posting, posting_text = self._posting_text(session, pid, lang)
+        text = text.strip()
+        if len(text) < 150:
+            raise ServiceError("invalid", tr(lang, "s_cv_confirm_short"))
+        if len(text) > MAX_CV_CHARS:
+            raise ServiceError("invalid", tr(lang, "s_too_long"))
+        session.new_cv[pid] = text + "\n"
+        session.letters.pop(pid, None)  # the letter is drafted again from the verified CV
+        return self._match(session, text, posting_text, lang)
+
     def letter_form(self, sid: str, pid: str, lang: str = "en") -> dict:
         session = self._session(sid, lang)
         posting = self._posting(session, pid, lang)
         values = session.letters.get(pid)
+        match = None
+        cv = session.new_cv.get(pid)
+        if cv and pid in session.pasted:
+            match = self._match(session, cv, f"{posting.title}\n{posting.description}", lang)
         if values is None:
-            matched = score_posting(posting, session.intake.profile).matched
+            if cv:
+                wanted = set(find_skills(f"{posting.title}\n{posting.description}"))
+                matched = tuple(s for s in find_skills(cv) if s in wanted)
+            else:
+                matched = score_posting(posting, session.intake.profile).matched
             values = default_fields(posting, session.intake.profile, matched)
-        return {"posting": {"id": posting.id, "title": posting.title, "company": posting.company},
-                "fields": field_specs(values, lang)}
+            if cv:
+                values.update(_drafted(posting, matched, cv))
+        out = {"posting": {"id": posting.id, "title": posting.title, "company": posting.company},
+               "fields": field_specs(values, lang), "match": match}
+        return out
 
     def letter(self, sid: str, pid: str, values: dict[str, str], lang: str = "en") -> dict:
         session = self._session(sid, lang)
@@ -220,3 +295,20 @@ class Workspace:
         out["posting"] = {"id": posting.id, "title": posting.title, "company": posting.company}
         out["fields"] = field_specs(clean, lang)
         return out
+
+
+def _drafted(posting: JobPosting, matched: Sequence[str], cv_text: str) -> dict[str, str]:
+    """German motivation and proof, built only from the posting and the verified CV."""
+    out: dict[str, str] = {}
+    company = posting.company.strip()
+    listed = ", ".join(shown(s) for s in list(matched)[:4])
+    where = f"bei {company}" if company else "in Ihrem Team"
+    if listed:
+        out["motivation"] = (f"Besonders reizt mich die Stelle {where}, weil ich dort meine Kenntnisse in {listed} "
+                             "praktisch einsetzen und weiter vertiefen kann.")
+    else:
+        out["motivation"] = f"Besonders reizt mich die Stelle {where}, weil ich dort praktische Erfahrung sammeln und mich einbringen kann."
+    project = first_project_line(cv_text)
+    if project:
+        out["proof"] = f"Ein Beispiel aus meiner Praxis: {project.rstrip('.')}."
+    return out

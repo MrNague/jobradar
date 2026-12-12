@@ -5,7 +5,8 @@
 //! interface itself says comes from `i18n::t`, so it exists in three languages.
 
 use crate::api::{
-    AtsReport, FieldSpec, LetterForm, LetterOut, PostingView, RankRow, Ranking, SessionInfo,
+    AtsReport, FieldSpec, LetterForm, LetterOut, MatchInfo, PostingView, RankRow, Ranking, RewriteQuestions,
+    RewriteResult, SessionInfo,
 };
 use crate::i18n::{fill, t, Lang, Ui, COUNTRIES};
 use crate::text::{esc, urlenc};
@@ -587,7 +588,8 @@ pub fn ats_page(ui: &Ui, sid: &str, pid: &str, title: &str, r: &AtsReport) -> St
          <section class=\"card\"><h2 style=\"margin-top:0\">{}</h2>{}</section></div>\
          <section class=\"card\">{}{}{}{}</section>\
          <section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><ul>{}</ul></section>{}\
-         <div class=\"row\"><a class=\"btn\" href=\"{base}/letter\">{} &rarr;</a>\
+         <div class=\"row\"><a class=\"btn\" href=\"{base}/rewrite\">{} &rarr;</a>\
+         <a class=\"btn ghost\" href=\"{base}/letter\">{}</a>\
          <a class=\"btn ghost\" href=\"{base}\">{}</a></div></div>",
         eyebrow(l, 4, "nav_cv"),
         esc(&fill(t(l, "at_title"), title)),
@@ -604,8 +606,111 @@ pub fn ats_page(ui: &Ui, sid: &str, pid: &str, title: &str, r: &AtsReport) -> St
         t(l, "at_change"),
         tips,
         summary,
+        t(l, "at_rewrite"),
         t(l, "at_letter"),
         t(l, "at_another")
+    );
+    shell(ui, &w, t(l, "nav_cv"), &body)
+}
+
+// ---- 4b. rewrite the CV ----------------------------------------------------
+
+/// Match banner: green from the threshold on, a warning below it.
+fn match_banner(l: Lang, info: Option<&MatchInfo>) -> String {
+    let Some(m) = info else { return String::new() };
+    let missing = if m.ready || m.missing.is_empty() {
+        String::new()
+    } else {
+        format!(" {}: {}.", esc(t(l, "rw_missing")), esc(&m.missing.join(", ")))
+    };
+    let (class, key) = if m.ready { ("notice ok", "rw_ready") } else { ("notice", "rw_low") };
+    format!(
+        "<div class=\"{class}\">{} {}{}<div class=\"hint\" style=\"margin-top:4px\">{}</div></div>",
+        stars(l, m.percent, false),
+        esc(&fill(t(l, key), &m.percent.to_string())),
+        missing,
+        t(l, "lt_drafted")
+    )
+}
+
+pub fn rewrite_questions_page(ui: &Ui, sid: &str, pid: &str, q: &RewriteQuestions) -> String {
+    let l = ui.lang;
+    let w = Where { step: 4, sid: Some(sid), pid: Some(pid) };
+    let base = format!("/s/{}/p/{}", urlenc(sid), urlenc(pid));
+    let asks = if q.ask.is_empty() {
+        format!("<p class=\"hint\">{}</p>", t(l, "rw_ask_none"))
+    } else {
+        let boxes: String = q
+            .ask
+            .iter()
+            .map(|s| {
+                let checked = if q.have.contains(s) { " checked" } else { "" };
+                format!(
+                    "<label class=\"pick\"><input type=\"checkbox\" name=\"have\" value=\"{v}\"{checked}> <span>{v}</span></label>",
+                    v = esc(s)
+                )
+            })
+            .collect();
+        format!("<p class=\"hint\">{}</p><div class=\"picks\">{}</div>", t(l, "rw_ask_p"), boxes)
+    };
+    let auto = if q.auto.is_empty() { String::new() } else { labelled(t(l, "rw_auto_h"), chips(&q.auto, "warn")) };
+    let body = format!(
+        "<div class=\"col wide\">{}<h1>{}</h1><p class=\"lead\">{}</p>\
+         <form method=\"post\" action=\"{base}/rewrite\" class=\"card\">\
+         <div class=\"row\">{}<div>{}</div></div>\
+         <h2>{}</h2>{}{}\
+         <label class=\"lab\" for=\"name\">{}</label>\
+         <input type=\"text\" id=\"name\" name=\"name\" value=\"{}\" maxlength=\"80\">\
+         <div class=\"row\" style=\"margin-top:16px\"><button class=\"btn\" type=\"submit\">{} &rarr;</button>\
+         <a class=\"btn ghost\" href=\"{base}/cv\">&larr; {}</a></div></form></div>",
+        eyebrow(l, 4, "nav_cv"),
+        esc(&fill(t(l, "rw_title"), &q.posting.title)),
+        t(l, "rw_p"),
+        stars(l, q.match_before, true),
+        esc(&fill(t(l, "rw_before"), &q.match_before.to_string())),
+        t(l, "rw_ask_h"),
+        asks,
+        auto,
+        t(l, "rw_name"),
+        esc(&q.name),
+        t(l, "rw_go"),
+        t(l, "lt_back")
+    );
+    shell(ui, &w, t(l, "nav_cv"), &body)
+}
+
+pub fn rewrite_draft_page(ui: &Ui, sid: &str, pid: &str, title: &str, r: &RewriteResult) -> String {
+    let l = ui.lang;
+    let w = Where { step: 4, sid: Some(sid), pid: Some(pid) };
+    let base = format!("/s/{}/p/{}", urlenc(sid), urlenc(pid));
+    let banner = if r.ready {
+        format!("<div class=\"notice ok\">{}</div>", esc(&fill(t(l, "rw_ready"), &r.match_after.to_string())))
+    } else {
+        format!("<div class=\"notice\">{}</div>", esc(&fill(t(l, "rw_low"), &r.match_after.to_string())))
+    };
+    let body = format!(
+        "<div class=\"col wide\">{}<h1>{}</h1><p class=\"lead\">{}</p>{}\
+         <div class=\"cols2\"><form method=\"post\" action=\"{base}/rewrite/confirm\" class=\"card\">\
+         <textarea id=\"cv\" name=\"text\" rows=\"26\" required>{}</textarea>\
+         <div class=\"row\" style=\"margin-top:12px\"><button class=\"btn\" type=\"submit\">{} &rarr;</button>\
+         <button type=\"button\" class=\"btn ghost small\" data-copy=\"cv\" data-done=\"{}\">{}</button>\
+         <button type=\"button\" class=\"btn ghost small\" data-download=\"cv\" data-name=\"cv.txt\">{}</button></div></form>\
+         <section class=\"card\"><div class=\"row\">{}<div><h2 style=\"margin:0\">{}</h2></div></div>{}{}\
+         <a class=\"btn ghost small\" href=\"{base}/rewrite\">{}</a></section></div></div>",
+        eyebrow(l, 4, "nav_cv"),
+        esc(&fill(t(l, "rw_draft_title"), title)),
+        t(l, "rw_draft_p"),
+        banner,
+        esc(&r.draft),
+        t(l, "rw_ok"),
+        esc(t(l, "copied")),
+        t(l, "at_copy"),
+        t(l, "lt_dl"),
+        stars(l, r.match_after, true),
+        esc(&fill(t(l, "rw_after"), &r.match_after.to_string())),
+        labelled(t(l, "rw_added"), chips(&r.added, "ok")),
+        labelled(t(l, "rw_skipped"), chips(&r.skipped, "gap")),
+        t(l, "rw_again")
     );
     shell(ui, &w, t(l, "nav_cv"), &body)
 }
@@ -647,6 +752,7 @@ pub fn letter_page(ui: &Ui, sid: &str, pid: &str, form: &LetterForm, out: Option
         None => form.fields.as_slice(),
     };
     let inputs: String = fields.iter().map(field_html).collect();
+    let banner = match_banner(l, form.match_info.as_ref());
     let result = match out {
         None => format!(
             "<section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><p class=\"hint\">{}</p></section>",
@@ -681,12 +787,13 @@ pub fn letter_page(ui: &Ui, sid: &str, pid: &str, form: &LetterForm, out: Option
         }
     };
     let body = format!(
-        "<div class=\"col wide\">{}<h1>{}</h1>\
+        "<div class=\"col wide\">{}<h1>{}</h1>{}\
          <div class=\"cols2\"><form method=\"post\" action=\"{base}/letter\" class=\"card\">{}\
          <div class=\"row\"><button class=\"btn\" type=\"submit\">{} &rarr;</button>\
          <a class=\"btn ghost\" href=\"{base}/cv\">&larr; {}</a></div></form><div>{}</div></div></div>",
         eyebrow(l, 5, "nav_letter"),
         esc(&fill(t(l, "lt_title"), &form.posting.title)),
+        banner,
         inputs,
         t(l, "lt_go"),
         t(l, "lt_back"),
@@ -840,7 +947,7 @@ mod tests {
             value: value.into(),
         };
         let pr = || PostingRef { id: "p".into(), title: "Job".into(), company: "ACME".into() };
-        let form = LetterForm { posting: pr(), fields: vec![spec("motivation", "")] };
+        let form = LetterForm { posting: pr(), fields: vec![spec("motivation", "")], match_info: None };
         let out = LetterOut {
             subject: "Bewerbung".into(),
             body: "Hallo <script>".into(),
@@ -853,5 +960,46 @@ mod tests {
         assert!(page.contains("Hallo &lt;script&gt;"));
         assert!(page.contains("a&quot;b"));
         assert!(!letter_page(&ui(Lang::En), "s", "p", &form, None).contains("Still empty"));
+    }
+
+    #[test]
+    fn rewrite_pages_escape_text_and_show_the_threshold_message() {
+        let q = RewriteQuestions {
+            posting: PostingRef { id: "p".into(), title: "Job <b>".into(), company: String::new() },
+            name: "A \"B\"".into(),
+            match_before: 40,
+            ask: vec!["<kubernetes>".into()],
+            auto: vec!["sql".into()],
+            have: vec![],
+        };
+        let page = rewrite_questions_page(&ui(Lang::En), "s", "p", &q);
+        assert!(page.contains("&lt;kubernetes&gt;"));
+        assert!(page.contains("name=\"have\""));
+        assert!(page.contains("A &quot;B&quot;"));
+        assert!(page.contains("/s/s/p/p/rewrite"));
+        let low = RewriteResult {
+            draft: "<script>cv".into(),
+            match_before: 40,
+            match_after: 72,
+            ready: false,
+            added: vec![],
+            skipped: vec!["Kubernetes".into()],
+        };
+        let page = rewrite_draft_page(&ui(Lang::En), "s", "p", "Job", &low);
+        assert!(page.contains("&lt;script&gt;cv"));
+        assert!(page.contains("below the 90 %"));
+        assert!(page.contains("/rewrite/confirm"));
+        let ok = RewriteResult { ready: true, match_after: 93, ..low };
+        assert!(rewrite_draft_page(&ui(Lang::En), "s", "p", "Job", &ok).contains("you can apply"));
+    }
+
+    #[test]
+    fn match_banner_warns_below_the_threshold() {
+        let low = MatchInfo { percent: 60, ready: false, threshold: 90, missing: vec!["kubernetes".into()] };
+        let html = match_banner(Lang::En, Some(&low));
+        assert!(html.contains("not recommended") && html.contains("kubernetes"));
+        let ok = MatchInfo { percent: 95, ready: true, threshold: 90, missing: vec![] };
+        assert!(match_banner(Lang::En, Some(&ok)).contains("notice ok"));
+        assert_eq!(match_banner(Lang::En, None), "");
     }
 }

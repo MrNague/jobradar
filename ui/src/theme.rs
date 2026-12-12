@@ -76,6 +76,7 @@ background:linear-gradient(90deg,var(--gold) calc(var(--s)/5*100%),#d3d7de 0);-w
 .checks{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .checks li{display:flex;gap:10px}.checks .y{color:var(--good)}.checks .n{color:var(--bad)}
 pre.letter,.box{white-space:pre-wrap;font:inherit;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 10px}
+.picks{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}.pick{display:flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line2);border-radius:999px;background:var(--surface);cursor:pointer}.pick:hover{border-color:var(--blue)}.pick input{accent-color:var(--blue)}
 .cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .field{margin-bottom:14px}
 .overlay{position:fixed;inset:0;z-index:50;display:none;place-items:center;text-align:center;background:var(--overlay)}

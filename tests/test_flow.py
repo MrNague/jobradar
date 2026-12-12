@@ -2,6 +2,7 @@ import unittest
 
 from helpers import DATA
 from jobradar.ats import ats_report
+from jobradar.cvrewrite import build_cv, detect_name, first_project_line
 from jobradar.cvtext import CvError, extract_cv_text
 from jobradar.data import load_postings
 from jobradar.intake import build_intake, find_hours, find_place, find_skills
@@ -190,6 +191,69 @@ class WorkspaceTests(unittest.TestCase):
             self.ws.create(CV, DESCRIPTION)
         with self.assertRaises(ServiceError):
             self.ws.overview(first)
+
+
+SECTION_CV = (
+    "01 Studium & Schulbildung\nPascal Nague\npascal@example.org +49 170 1234567\n"
+    "Berufserfahrung\nWerkstudent bei Firma X, Python Pipelines mit Docker gebaut.\n"
+    "Projekte\n- ImmoLens: Preisvorhersage mit PyTorch und FastAPI im Team gebaut\n"
+    "Studium\nB.Sc. Informatik RPTU\nKenntnisse\nPython, PyTorch\nSprachen\nDeutsch C1\n"
+)
+
+
+class CvRewriteTests(unittest.TestCase):
+    def test_name_is_not_a_section_heading(self):
+        self.assertEqual(detect_name(SECTION_CV), "Pascal Nague")
+        self.assertEqual(build_intake(SECTION_CV, "").profile.name, "Pascal Nague")
+        self.assertEqual(detect_name("Kenntnisse\nPython"), "")
+
+    def test_build_cv_keeps_text_and_adds_only_confirmed_skills(self):
+        out = build_cv(SECTION_CV, "Pascal Nague", "Werkstudent KI", ["sql"], "de")
+        self.assertTrue(out.startswith("Pascal Nague\npascal@example.org"))
+        self.assertIn("ImmoLens", out)
+        self.assertIn("SQL", out)
+        self.assertNotIn("Kubernetes", out)
+        self.assertEqual(out.count("pascal@example.org"), 1)  # contact data is not repeated inside sections
+        self.assertLess(out.index("Kenntnisse"), out.index("Berufserfahrung"))
+        self.assertIn("ImmoLens", first_project_line(SECTION_CV))
+
+
+class RewriteFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.ws = Workspace(fake_source, fallback=load_postings(DATA))
+        self.sid = self.ws.create(SECTION_CV + "Python, Docker, Git. " * 20, DESCRIPTION)["id"]
+        self.ws.paste_text(self.sid, "a1", LONG_POSTING)
+
+    def test_questions_need_the_posting_text(self):
+        other = self.ws.create(SECTION_CV, DESCRIPTION)["id"]
+        with self.assertRaises(ServiceError):
+            self.ws.rewrite_questions(other, "a1")
+
+    def test_only_confirmed_skills_enter_the_new_cv(self):
+        questions = self.ws.rewrite_questions(self.sid, "a1")
+        self.assertEqual(questions["name"], "Pascal Nague")
+        self.assertIn("kubernetes", questions["ask"])
+        skipped = self.ws.rewrite(self.sid, "a1", [])
+        self.assertNotIn("Kubernetes", skipped["draft"])
+        self.assertIn("Kubernetes", skipped["skipped"])
+        accepted = self.ws.rewrite(self.sid, "a1", ["kubernetes", "cobol"])
+        self.assertIn("Kubernetes", accepted["draft"])
+        self.assertNotIn("cobol", accepted["draft"].lower())  # not asked for: refused
+        self.assertGreater(accepted["match_after"], skipped["match_after"])
+
+    def test_threshold_and_letter_use_the_verified_cv(self):
+        result = self.ws.rewrite(self.sid, "a1", ["kubernetes"], name="Pascal C. Nague")
+        self.assertEqual(result["threshold"], 90)
+        self.assertEqual(result["ready"], result["match_after"] >= 90)
+        match = self.ws.confirm_cv(self.sid, "a1", result["draft"])
+        self.assertEqual(match["threshold"], 90)
+        with self.assertRaises(ServiceError):
+            self.ws.confirm_cv(self.sid, "a1", "zu kurz")
+        form = {f["key"]: f["value"] for f in self.ws.letter_form(self.sid, "a1")["fields"]}
+        self.assertEqual(form["sender"], "Pascal C. Nague")
+        self.assertIn("ACME", form["motivation"])
+        self.assertIn("ImmoLens", form["proof"])
+        self.assertIsNotNone(self.ws.letter_form(self.sid, "a1")["match"])
 
 
 class LanguageTests(unittest.TestCase):

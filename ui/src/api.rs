@@ -443,10 +443,59 @@ pub struct FieldSpec {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct MatchInfo {
+    pub percent: u32,
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    pub threshold: u32,
+    #[serde(default)]
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct LetterForm {
     pub posting: PostingRef,
     #[serde(default)]
     pub fields: Vec<FieldSpec>,
+    #[serde(default, rename = "match")]
+    pub match_info: Option<MatchInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RewriteQuestions {
+    pub posting: PostingRef,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub match_before: u32,
+    #[serde(default)]
+    pub ask: Vec<String>,
+    #[serde(default)]
+    pub auto: Vec<String>,
+    #[serde(default)]
+    pub have: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RewriteResult {
+    pub draft: String,
+    #[serde(default)]
+    pub match_before: u32,
+    #[serde(default)]
+    pub match_after: u32,
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    pub added: Vec<String>,
+    #[serde(default)]
+    pub skipped: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RewriteRequest<'a> {
+    have: &'a [String],
+    name: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
@@ -586,6 +635,40 @@ impl Api {
         self.post(
             &format!("/sessions/{}/postings/{}/letter", urlenc(sid), urlenc(pid)),
             &FieldsRequest { fields },
+        )
+        .await
+    }
+
+    pub async fn rewrite_questions(&self, sid: &str, pid: &str) -> Result<RewriteQuestions, ApiError> {
+        self.get(
+            &format!("/sessions/{}/postings/{}/rewrite", urlenc(sid), urlenc(pid)),
+            &[],
+        )
+        .await
+    }
+
+    pub async fn rewrite(
+        &self,
+        sid: &str,
+        pid: &str,
+        have: &[String],
+        name: &str,
+    ) -> Result<RewriteResult, ApiError> {
+        self.post(
+            &format!("/sessions/{}/postings/{}/rewrite", urlenc(sid), urlenc(pid)),
+            &RewriteRequest { have, name },
+        )
+        .await
+    }
+
+    pub async fn confirm_cv(&self, sid: &str, pid: &str, text: &str) -> Result<MatchInfo, ApiError> {
+        self.post(
+            &format!(
+                "/sessions/{}/postings/{}/rewrite/confirm",
+                urlenc(sid),
+                urlenc(pid)
+            ),
+            &TextRequest { text },
         )
         .await
     }

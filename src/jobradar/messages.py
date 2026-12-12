@@ -32,6 +32,7 @@ M: dict[str, tuple[str, str, str]] = {
         "La recherche en direct est inaccessible ({err}). Affichage des offres d'exemple locales.",
         "Die Live-Suche ist nicht erreichbar ({err}). Es werden lokale Beispielstellen angezeigt.",
     ),
+    "s_cv_confirm_short": ("the CV text is too short: keep the full text", "le texte du CV est trop court : garde le texte complet", "der Lebenslauf-Text ist zu kurz: behalte den vollständigen Text"),
     "n_none": ("The search found no posting for these words. Try describing the role differently.", "La recherche n'a trouvé aucune offre pour ces mots. Essaie de décrire le poste autrement.", "Die Suche fand keine Stelle zu diesen Wörtern. Beschreibe die Rolle anders."),
     "sec_experience": ("experience", "expérience", "Erfahrung"),
     "sec_education": ("education", "formation", "Ausbildung"),
