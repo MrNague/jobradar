@@ -1,0 +1,50 @@
+[
+  {
+    "query": "Bildverarbeitung neuronale Netze",
+    "relevant": [
+      "ml-vision-01"
+    ]
+  },
+  {
+    "query": "Daten-Pipelines bauen",
+    "relevant": [
+      "data-eng-01"
+    ]
+  },
+  {
+    "query": "Microservice Entwicklung",
+    "relevant": [
+      "java-01"
+    ]
+  },
+  {
+    "query": "Rechenclusters Skalierung messen",
+    "relevant": [
+      "hpc-01"
+    ]
+  },
+  {
+    "query": "Entwicklungsprozess automatisieren",
+    "relevant": [
+      "devx-01"
+    ]
+  },
+  {
+    "query": "Frontendentwicklung Webanwendung",
+    "relevant": [
+      "fullstack-01"
+    ]
+  },
+  {
+    "query": "retrieval-augmented Generierung Auswertungsdatensätze",
+    "relevant": [
+      "llm-rag-01"
+    ]
+  },
+  {
+    "query": "Kampagnenplanung Textarbeit",
+    "relevant": [
+      "marketing-01"
+    ]
+  }
+]

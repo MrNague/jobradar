@@ -1,0 +1,82 @@
+[
+  {
+    "id": "ml-vision-01",
+    "title": "Werkstudent Machine Learning / Computer Vision (m/w/d)",
+    "company": "Beispiel Vision GmbH",
+    "location": "Hannover",
+    "remote": true,
+    "hours_per_week": 20,
+    "url": "https://example.com/jobs/ml-vision-01",
+    "description": "Du entwickelst Modelle für Bilderkennung mit PyTorch und Python.\nDu baust Datensätze auf, definierst Metriken und wertest Experimente aus.\nVorausgesetzt werden eigene Python-Projekte und Grundlagen in Machine Learning. Erfahrung mit Computer Vision ist ein Plus."
+  },
+  {
+    "id": "llm-rag-01",
+    "title": "Working Student LLM & RAG Engineering",
+    "company": "Muster AI GmbH",
+    "location": "Hamburg",
+    "remote": true,
+    "hours_per_week": 20,
+    "url": "https://example.com/jobs/llm-rag-01",
+    "description": "You build retrieval-augmented generation workflows: document chunking, embeddings and retrieval.\nYou create evaluation datasets and compare answer quality and latency.\nStack: Python, FastAPI, Docker and AWS. Basic experience with LLM APIs is welcome."
+  },
+  {
+    "id": "data-eng-01",
+    "title": "Werkstudent Data Engineering",
+    "company": "Datenwerk AG",
+    "location": "Frankfurt am Main",
+    "remote": false,
+    "hours_per_week": 16,
+    "url": "https://example.com/jobs/data-eng-01",
+    "description": "Du baust und betreibst Datenpipelines mit SQL, Apache Spark und Airflow.\nDu sorgst für Datenqualität und Monitoring.\nWir arbeiten mit Snowflake und Azure."
+  },
+  {
+    "id": "devx-01",
+    "title": "Werkstudent Developer Experience",
+    "company": "Codefabrik GmbH",
+    "location": "Münster",
+    "remote": true,
+    "hours_per_week": 15,
+    "url": "https://example.com/jobs/devx-01",
+    "description": "Du verbesserst interne Entwicklungsprozesse: CI/CD-Pipelines, Build-Optimierung, Docker und Bash-Skripte.\nDu automatisierst wiederkehrende Aufgaben und arbeitest mit Linux und Git."
+  },
+  {
+    "id": "fullstack-01",
+    "title": "Werkstudent Full-Stack (React/TypeScript)",
+    "company": "Webschmiede GmbH",
+    "location": "Berlin",
+    "remote": false,
+    "hours_per_week": 20,
+    "url": "https://example.com/jobs/fullstack-01",
+    "description": "Du entwickelst Frontend-Features mit React und TypeScript und Backend-Dienste mit Node.js und PostgreSQL.\nGute Kenntnisse in Git und REST-APIs sind wichtig."
+  },
+  {
+    "id": "hpc-01",
+    "title": "Studentische Hilfskraft HPC und Machine Learning",
+    "company": "Institut Beispiel",
+    "location": "Kaiserslautern",
+    "remote": false,
+    "hours_per_week": 15,
+    "url": "https://example.com/jobs/hpc-01",
+    "description": "Du unterstützt Benchmarks auf einem Rechencluster mit SLURM unter Linux.\nDu misst Durchsatz und Skalierung von Python- und PyTorch-Programmen und dokumentierst die Ergebnisse."
+  },
+  {
+    "id": "java-01",
+    "title": "Werkstudent Backend (Java/Spring)",
+    "company": "Bankhaus Beispiel",
+    "location": "Frankfurt am Main",
+    "remote": false,
+    "hours_per_week": 20,
+    "url": "https://example.com/jobs/java-01",
+    "description": "Du entwickelst Microservices mit Java und Spring.\nDer Betrieb läuft auf Kubernetes in Azure. Kenntnisse in SQL sind von Vorteil."
+  },
+  {
+    "id": "marketing-01",
+    "title": "Werkstudent Marketing und Social Media",
+    "company": "Kreativbüro GmbH",
+    "location": "Köln",
+    "remote": false,
+    "hours_per_week": 12,
+    "url": "https://example.com/jobs/marketing-01",
+    "description": "Du planst Kampagnen, schreibst Texte und betreust Social-Media-Kanäle."
+  }
+]

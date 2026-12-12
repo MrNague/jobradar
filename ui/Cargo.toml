@@ -1,0 +1,15 @@
+[package]
+name = "jobradar-ui"
+version = "0.1.0"
+edition = "2021"
+description = "Web interface for JobRadar, written in Rust"
+license = "MIT"
+authors = ["Pascal Nague"]
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+form_urlencoded = "1"

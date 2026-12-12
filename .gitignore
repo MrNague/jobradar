@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+digest.md
+data/fetched.json
+drafts/
+my_profile*.json
+profile.json
+applications.log
+ui/target/
+attachments/

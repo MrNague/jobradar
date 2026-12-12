@@ -1,0 +1,54 @@
+{
+  "name": "Beispiel Student",
+  "summary": "Informatikstudent mit Python, Machine Learning und Datenpipelines.",
+  "skills": [
+    "python",
+    "pytorch",
+    "scikit-learn",
+    "fastapi",
+    "docker",
+    "git",
+    "linux",
+    "pandas",
+    "mlflow",
+    "java",
+    "typescript",
+    "react",
+    "bash",
+    "slurm"
+  ],
+  "availability_hours": 20,
+  "remote_ok": true,
+  "locations": [
+    "Kaiserslautern"
+  ],
+  "studies": "Ich studiere Informatik (B.Sc.) an der Beispiel-Universität.",
+  "languages_line": "Meine Deutsch- und Englischkenntnisse liegen jeweils auf C1-Niveau.",
+  "home_city": "Kaiserslautern",
+  "onsite_days_per_week": 1,
+  "facts": [
+    {
+      "text": "In einem Projekt habe ich eine Python-Anwendung mit FastAPI und automatisierten Tests entwickelt.",
+      "tags": [
+        "python",
+        "fastapi",
+        "tests",
+        "api"
+      ]
+    },
+    {
+      "text": "In einem Studienprojekt habe ich Modelle mit PyTorch trainiert und ausgewertet.",
+      "tags": [
+        "pytorch",
+        "machine learning",
+        "ki"
+      ]
+    },
+    {
+      "text": "Ich arbeite gern im Team und dokumentiere meine Ergebnisse nachvollziehbar.",
+      "tags": [
+        "*"
+      ]
+    }
+  ]
+}

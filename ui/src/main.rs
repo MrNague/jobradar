@@ -1,0 +1,245 @@
+//! JobRadar web interface.
+//!
+//! This program is a small web server written in Rust. It does no job-search
+//! work itself: it asks the JobRadar API (Python) for data, turns the answers
+//! into HTML pages, and sends your choices back. Nothing leaves your computer
+//! except the e-mail you confirm.
+//!
+//! Environment variables:
+//!   JOBRADAR_API  address of the Python API   (default http://127.0.0.1:8000)
+//!   JOBRADAR_UI   address this server listens on (default 127.0.0.1:3000)
+
+mod api;
+mod form;
+mod html;
+mod text;
+
+use std::env;
+
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use serde::Deserialize;
+
+use crate::api::{Api, ApiError};
+use crate::form::Form;
+use crate::html::EditorValues;
+
+/// Shared by every request. `Clone` is cheap: the HTTP client is reference counted.
+#[derive(Clone)]
+struct AppState {
+    api: Api,
+    ui_addr: String,
+}
+
+/// An error that can be shown to the user as a page.
+struct UiError {
+    status: StatusCode,
+    message: String,
+}
+
+impl IntoResponse for UiError {
+    fn into_response(self) -> Response {
+        (self.status, Html(html::error_page(&self.message))).into_response()
+    }
+}
+
+/// Lets handlers write `state.api.postings(..).await?` and have an API error
+/// turned into a UiError automatically.
+impl From<ApiError> for UiError {
+    fn from(err: ApiError) -> Self {
+        let status = match &err {
+            ApiError::Status { status, .. } => {
+                StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY)
+            }
+            ApiError::Unreachable(_) | ApiError::Invalid(_) => StatusCode::BAD_GATEWAY,
+        };
+        UiError {
+            status,
+            message: err.to_string(),
+        }
+    }
+}
+
+/// Protection against other web sites: a form that did not come from this
+/// server's own pages is refused. Browsers always send an `Origin` header with
+/// a POST, and a page on another site cannot change it.
+fn guard(state: &AppState, headers: &HeaderMap) -> Result<(), UiError> {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let mut allowed = vec![format!("http://{}", state.ui_addr)];
+    if let Some(port) = state.ui_addr.strip_prefix("127.0.0.1:") {
+        allowed.push(format!("http://localhost:{port}"));
+    }
+    match origin {
+        Some(o) if allowed.iter().any(|a| a == o) => Ok(()),
+        _ => Err(UiError {
+            status: StatusCode::FORBIDDEN,
+            message: "this request did not come from the JobRadar pages and was refused".to_string(),
+        }),
+    }
+}
+
+fn editor_values(form: &Form) -> EditorValues {
+    EditorValues {
+        to: form.text("to"),
+        subject: form.text("subject"),
+        // Browsers send line breaks as \r\n inside text areas.
+        body: form.text("body").replace("\r\n", "\n"),
+        selected: form.all("attachment"),
+    }
+}
+
+#[derive(Deserialize)]
+struct HomeQuery {
+    q: Option<String>,
+    all: Option<String>,
+}
+
+async fn home(
+    State(state): State<AppState>,
+    Query(query): Query<HomeQuery>,
+) -> Result<Html<String>, UiError> {
+    let include_poor = query.all.as_deref() == Some("1");
+    let q = query.q.unwrap_or_default();
+    let postings = state.api.postings(0.0, include_poor).await?;
+    let hits = if q.trim().chars().count() >= 2 {
+        Some(state.api.search(q.trim(), 5).await?)
+    } else {
+        None
+    };
+    Ok(Html(html::dashboard_page(
+        &postings,
+        &q,
+        include_poor,
+        hits.as_deref(),
+    )))
+}
+
+async fn show_posting(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Html<String>, UiError> {
+    let posting = state.api.posting(&id).await?;
+    Ok(Html(html::posting_page(&posting)))
+}
+
+/// Asks the API to write a first version and opens it in the editor.
+async fn write_letter(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Html<String>, UiError> {
+    guard(&state, &headers)?;
+    let form = Form::parse(&body);
+    let style = if form.get("style") == Some("letter") {
+        "letter"
+    } else {
+        "email"
+    };
+    let letter = state.api.letter(&id, style).await?;
+    let posting = state.api.posting(&id).await?;
+    let available = state.api.attachments().await?;
+    let values = EditorValues {
+        to: posting.emails.first().cloned().unwrap_or_default(),
+        subject: letter.subject,
+        body: letter.body,
+        selected: Vec::new(),
+    };
+    Ok(Html(html::editor_page(&posting, &values, &available, None)))
+}
+
+/// Reopens the editor with what the user had typed ("Change something").
+async fn edit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Html<String>, UiError> {
+    guard(&state, &headers)?;
+    let values = editor_values(&Form::parse(&body));
+    let posting = state.api.posting(&id).await?;
+    let available = state.api.attachments().await?;
+    Ok(Html(html::editor_page(&posting, &values, &available, None)))
+}
+
+/// Asks the API for the exact e-mail. Nothing is sent here.
+async fn preview(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Html<String>, UiError> {
+    guard(&state, &headers)?;
+    let values = editor_values(&Form::parse(&body));
+    let posting = state.api.posting(&id).await?;
+    match state
+        .api
+        .preview(&id, &values.to, &values.subject, &values.body, &values.selected)
+        .await
+    {
+        Ok(preview) => Ok(Html(html::preview_page(&posting, &values, &preview))),
+        // The API says the input is invalid: show the editor again with the message.
+        Err(ApiError::Status {
+            status: 400,
+            message,
+        }) => {
+            let available = state.api.attachments().await?;
+            Ok(Html(html::editor_page(
+                &posting,
+                &values,
+                &available,
+                Some(&message),
+            )))
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// The only route that sends. It needs the id of a preview the user has seen.
+async fn send(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Html<String>, UiError> {
+    guard(&state, &headers)?;
+    let form = Form::parse(&body);
+    let sent = state.api.send(form.get("preview_id").unwrap_or("")).await?;
+    Ok(Html(html::sent_page(&sent)))
+}
+
+#[tokio::main]
+async fn main() {
+    let api_base = env::var("JOBRADAR_API").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string());
+    let ui_addr = env::var("JOBRADAR_UI").unwrap_or_else(|_| "127.0.0.1:3000".to_string());
+
+    let state = AppState {
+        api: Api::new(api_base.clone()),
+        ui_addr: ui_addr.clone(),
+    };
+
+    let app = Router::new()
+        .route("/", get(home))
+        .route("/posting/:id", get(show_posting))
+        .route("/posting/:id/letter", post(write_letter))
+        .route("/posting/:id/edit", post(edit))
+        .route("/posting/:id/preview", post(preview))
+        .route("/send", post(send))
+        .with_state(state);
+
+    let listener = match tokio::net::TcpListener::bind(&ui_addr).await {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("cannot listen on {ui_addr}: {err}");
+            std::process::exit(1);
+        }
+    };
+    println!("JobRadar UI on http://{ui_addr} (API: {api_base})");
+    if let Err(err) = axum::serve(listener, app).await {
+        eprintln!("server stopped: {err}");
+        std::process::exit(1);
+    }
+}

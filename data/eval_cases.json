@@ -1,0 +1,44 @@
+[
+  {
+    "query": "RAG Embeddings Retrieval Evaluation",
+    "relevant": [
+      "llm-rag-01"
+    ]
+  },
+  {
+    "query": "Bilderkennung PyTorch Computer Vision",
+    "relevant": [
+      "ml-vision-01"
+    ]
+  },
+  {
+    "query": "SLURM Cluster Benchmarks Kaiserslautern",
+    "relevant": [
+      "hpc-01"
+    ]
+  },
+  {
+    "query": "CI/CD Pipeline Docker Bash",
+    "relevant": [
+      "devx-01"
+    ]
+  },
+  {
+    "query": "React TypeScript Frontend",
+    "relevant": [
+      "fullstack-01"
+    ]
+  },
+  {
+    "query": "Spark Airflow Datenpipelines",
+    "relevant": [
+      "data-eng-01"
+    ]
+  },
+  {
+    "query": "Java Spring Kubernetes",
+    "relevant": [
+      "java-01"
+    ]
+  }
+]

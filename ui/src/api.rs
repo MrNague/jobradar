@@ -1,0 +1,270 @@
+#![allow(dead_code)] // some response fields are parsed for completeness but not shown yet
+
+//! Talks to the JobRadar API (the Python side) over HTTP.
+//!
+//! The types below describe the JSON the API sends. A field marked
+//! `#[serde(default)]` may be missing or null; Rust then uses an empty value
+//! instead of failing.
+
+use std::fmt;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::text::urlenc;
+
+#[derive(Debug)]
+pub enum ApiError {
+    /// The API could not be reached at all (not started, wrong address).
+    Unreachable(String),
+    /// The API answered with an error status and a message.
+    Status { status: u16, message: String },
+    /// The API answered, but not with the JSON we expected.
+    Invalid(String),
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ApiError::Unreachable(e) => write!(
+                f,
+                "cannot reach the JobRadar API ({e}). Is it running? Start it with: python -m uvicorn jobradar.server:app --host 127.0.0.1 --port 8000"
+            ),
+            ApiError::Status { status, message } => {
+                write!(f, "the API answered {status}: {message}")
+            }
+            ApiError::Invalid(e) => write!(f, "unexpected answer from the API: {e}"),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Fit {
+    pub verdict: String,
+    #[serde(default)]
+    pub reasons: Vec<String>,
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default)]
+    pub onsite_city: String,
+    #[serde(default)]
+    pub mobile_possible: bool,
+    #[serde(default)]
+    pub hours_max: Option<u32>,
+    #[serde(default)]
+    pub master_required: bool,
+    #[serde(default)]
+    pub german_required: bool,
+    #[serde(default)]
+    pub pay_hint: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Posting {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub url: String,
+    pub score: f64,
+    #[serde(default)]
+    pub matched: Vec<String>,
+    #[serde(default)]
+    pub gaps: Vec<String>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    pub fit: Fit,
+    #[serde(default)]
+    pub applied: bool,
+    /// Only present in the detail view.
+    #[serde(default)]
+    pub description: String,
+    /// Only present in the detail view.
+    #[serde(default)]
+    pub emails: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchHit {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub location: String,
+    pub score: f64,
+    pub passage: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Letter {
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Preview {
+    pub preview_id: String,
+    pub preview: String,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    pub can_send: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Sent {
+    pub status: String,
+    pub to: String,
+}
+
+#[derive(Serialize)]
+struct LetterRequest<'a> {
+    style: &'a str,
+}
+
+#[derive(Serialize)]
+struct PreviewRequest<'a> {
+    to: &'a str,
+    subject: &'a str,
+    body: &'a str,
+    attachments: &'a [String],
+}
+
+#[derive(Serialize)]
+struct SendRequest<'a> {
+    preview_id: &'a str,
+}
+
+#[derive(Clone)]
+pub struct Api {
+    client: reqwest::Client,
+    base: String,
+}
+
+impl Api {
+    pub fn new(base: String) -> Api {
+        Api {
+            client: reqwest::Client::new(),
+            base: base.trim_end_matches('/').to_string(),
+        }
+    }
+
+    /// Turns a response into the wanted type, or into a readable error.
+    async fn read<T: DeserializeOwned>(&self, response: reqwest::Response) -> Result<T, ApiError> {
+        let status = response.status();
+        if status.is_success() {
+            return response
+                .json::<T>()
+                .await
+                .map_err(|e| ApiError::Invalid(e.to_string()));
+        }
+        let text = response.text().await.unwrap_or_default();
+        // FastAPI puts its message under "detail".
+        let message = match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(value) => match value.get("detail") {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(other) => other.to_string(),
+                None => text.clone(),
+            },
+            Err(_) => text.clone(),
+        };
+        Err(ApiError::Status {
+            status: status.as_u16(),
+            message,
+        })
+    }
+
+    async fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, ApiError> {
+        let response = self
+            .client
+            .get(format!("{}{}", self.base, path))
+            .query(query)
+            .send()
+            .await
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        self.read(response).await
+    }
+
+    async fn post<T: DeserializeOwned, B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ApiError> {
+        let response = self
+            .client
+            .post(format!("{}{}", self.base, path))
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        self.read(response).await
+    }
+
+    pub async fn postings(
+        &self,
+        min_score: f64,
+        include_poor: bool,
+    ) -> Result<Vec<Posting>, ApiError> {
+        let min = min_score.to_string();
+        let poor = include_poor.to_string();
+        self.get(
+            "/postings",
+            &[("min_score", min.as_str()), ("include_poor", poor.as_str())],
+        )
+        .await
+    }
+
+    pub async fn posting(&self, id: &str) -> Result<Posting, ApiError> {
+        self.get(&format!("/postings/{}", urlenc(id)), &[]).await
+    }
+
+    pub async fn search(&self, query: &str, k: u32) -> Result<Vec<SearchHit>, ApiError> {
+        let k = k.to_string();
+        self.get("/search", &[("q", query), ("k", k.as_str())]).await
+    }
+
+    pub async fn letter(&self, id: &str, style: &str) -> Result<Letter, ApiError> {
+        self.post(
+            &format!("/postings/{}/letter", urlenc(id)),
+            &LetterRequest { style },
+        )
+        .await
+    }
+
+    pub async fn preview(
+        &self,
+        id: &str,
+        to: &str,
+        subject: &str,
+        body: &str,
+        attachments: &[String],
+    ) -> Result<Preview, ApiError> {
+        self.post(
+            &format!("/postings/{}/preview", urlenc(id)),
+            &PreviewRequest {
+                to,
+                subject,
+                body,
+                attachments,
+            },
+        )
+        .await
+    }
+
+    pub async fn send(&self, preview_id: &str) -> Result<Sent, ApiError> {
+        self.post("/send", &SendRequest { preview_id }).await
+    }
+
+    pub async fn attachments(&self) -> Result<Vec<String>, ApiError> {
+        self.get("/attachments", &[]).await
+    }
+}
