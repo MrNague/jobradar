@@ -144,6 +144,8 @@ struct SendRequest<'a> {
 pub struct Api {
     client: reqwest::Client,
     base: String,
+    /// Language of the messages the API writes ("en", "fr" or "de").
+    lang: String,
 }
 
 impl Api {
@@ -151,6 +153,15 @@ impl Api {
         Api {
             client: reqwest::Client::new(),
             base: base.trim_end_matches('/').to_string(),
+            lang: "en".to_string(),
+        }
+    }
+
+    /// A copy of this client whose requests ask for messages in `lang`.
+    pub fn with_lang(&self, lang: &str) -> Api {
+        Api {
+            lang: lang.to_string(),
+            ..self.clone()
         }
     }
 
@@ -188,6 +199,7 @@ impl Api {
             .client
             .get(format!("{}{}", self.base, path))
             .query(query)
+            .query(&[("lang", self.lang.as_str())])
             .send()
             .await
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
@@ -202,6 +214,7 @@ impl Api {
         let response = self
             .client
             .post(format!("{}{}", self.base, path))
+            .query(&[("lang", self.lang.as_str())])
             .json(body)
             .send()
             .await
@@ -472,6 +485,7 @@ impl Api {
         let response = self
             .client
             .put(format!("{}{}", self.base, path))
+            .query(&[("lang", self.lang.as_str())])
             .json(body)
             .send()
             .await
@@ -485,6 +499,7 @@ impl Api {
         let response = self
             .client
             .post(format!("{}/cv/extract", self.base))
+            .query(&[("lang", self.lang.as_str())])
             .header("content-type", "application/json")
             .body(body)
             .send()

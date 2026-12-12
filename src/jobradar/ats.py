@@ -13,6 +13,7 @@ from collections import Counter
 
 from .intake import SKILL_VOCAB
 from .matching import _mentions
+from .messages import tr
 from .models import Profile
 from .text import tokenize
 
@@ -51,7 +52,7 @@ def _sections(cv: str) -> dict[str, bool]:
     return {name: re.search(pattern, lowered) is not None for name, pattern in _SECTIONS.items()}
 
 
-def ats_report(cv_text: str, posting_text: str, profile: Profile) -> dict:
+def ats_report(cv_text: str, posting_text: str, profile: Profile, lang: str = "en") -> dict:
     cv_lower = cv_text.lower()
     tech, other = _terms_of_posting(posting_text)
 
@@ -73,28 +74,29 @@ def ats_report(cv_text: str, posting_text: str, profile: Profile) -> dict:
     for name, present in sections.items():
         if name in ("projects", "languages"):
             continue
-        checks.append({"label": f"Section: {name}", "ok": present,
-                       "tip": "" if present else f"Add a clearly titled '{name}' section; an ATS reads titles to sort your data."})
+        shown = tr(lang, "sec_" + name)
+        checks.append({"label": tr(lang, "chk_section", name=shown), "ok": present,
+                       "tip": "" if present else tr(lang, "tip_section", name=shown)})
     has_email = bool(_EMAIL.search(cv_text))
     has_phone = bool(_PHONE.search(cv_text))
-    checks.append({"label": "E-mail address", "ok": has_email, "tip": "" if has_email else "Write your e-mail address as plain text at the top."})
-    checks.append({"label": "Phone number", "ok": has_phone, "tip": "" if has_phone else "Add a phone number as plain text."})
+    checks.append({"label": tr(lang, "chk_email"), "ok": has_email, "tip": "" if has_email else tr(lang, "tip_email")})
+    checks.append({"label": tr(lang, "chk_phone"), "ok": has_phone, "tip": "" if has_phone else tr(lang, "tip_phone")})
     words = len(cv_text.split())
     ok_length = 150 <= words <= 900
-    checks.append({"label": f"Length ({words} words)", "ok": ok_length,
-                   "tip": "" if ok_length else ("Very short: add concrete projects and tools." if words < 150 else "Long: keep one page, cut the oldest or least relevant lines.")})
-    checks.append({"label": "Plain text readable", "ok": words > 30,
-                   "tip": "" if words > 30 else "Almost no text was read: avoid images, text boxes and scanned PDFs."})
+    checks.append({"label": tr(lang, "chk_length", n=words), "ok": ok_length,
+                   "tip": "" if ok_length else tr(lang, "tip_short" if words < 150 else "tip_long")})
+    checks.append({"label": tr(lang, "chk_plain"), "ok": words > 30,
+                   "tip": "" if words > 30 else tr(lang, "tip_plain")})
 
     tips = []
     if add_to_cv:
-        tips.append("You told us you know " + ", ".join(add_to_cv) + ", and the posting asks for it, but your CV does not say it. Write it in your skills section and in one project line.")
+        tips.append(tr(lang, "tip_add", x=", ".join(add_to_cv)))
     if real_gaps:
-        tips.append("Not on your CV and not in your profile: " + ", ".join(real_gaps) + ". Only add these if they are true; otherwise mention you are learning them.")
+        tips.append(tr(lang, "tip_gaps", x=", ".join(real_gaps)))
     if missing_other:
-        tips.append("Words the posting repeats that your CV lacks: " + ", ".join(missing_other[:6]) + ". Use them where they describe real work.")
-    tips.append("Use the same spelling as the posting (for example 'Machine Learning', not 'ML' only): an ATS matches words.")
-    tips.append("Save as a text-based PDF, one column, standard headings, no tables or icons for skills.")
+        tips.append(tr(lang, "tip_other", x=", ".join(missing_other[:6])))
+    tips.append(tr(lang, "tip_spelling"))
+    tips.append(tr(lang, "tip_pdf"))
 
     verified = [t for t in found_tech]
     summary = ""

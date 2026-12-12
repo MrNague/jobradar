@@ -161,46 +161,46 @@ def create_app(
     # ---- the guided flow: CV + description -> ranking -> ATS -> letter ----
 
     @app.post("/cv/extract")
-    def cv_extract(request: CvUpload) -> dict:
+    def cv_extract(request: CvUpload, lang: str = "en") -> dict:
         try:
             data = base64.b64decode(request.data_base64, validate=True)
         except (binascii.Error, ValueError):
             raise HTTPException(status_code=400, detail="the file could not be decoded") from None
         try:
-            return {"text": extract_cv_text(request.filename, data)}
+            return {"text": extract_cv_text(request.filename, data, lang)}
         except CvError as err:
             raise HTTPException(status_code=400, detail=str(err)) from None
 
     @app.post("/sessions")
-    def create_session(request: SessionRequest) -> dict:
-        return _call(need_workspace().create, request.cv_text, request.description)
+    def create_session(request: SessionRequest, lang: str = "en") -> dict:
+        return _call(need_workspace().create, request.cv_text, request.description, lang)
 
     @app.get("/sessions/{sid}")
-    def session_overview(sid: str) -> dict:
-        return _call(need_workspace().overview, sid)
+    def session_overview(sid: str, lang: str = "en") -> dict:
+        return _call(need_workspace().overview, sid, lang)
 
     @app.get("/sessions/{sid}/ranking")
-    def session_ranking(sid: str, include_poor: bool = False) -> dict:
-        return _call(need_workspace().ranking, sid, include_poor)
+    def session_ranking(sid: str, include_poor: bool = False, lang: str = "en") -> dict:
+        return _call(need_workspace().ranking, sid, include_poor, lang)
 
     @app.get("/sessions/{sid}/postings/{pid}")
-    def session_posting(sid: str, pid: str) -> dict:
-        return _call(need_workspace().posting, sid, pid)
+    def session_posting(sid: str, pid: str, lang: str = "en") -> dict:
+        return _call(need_workspace().posting, sid, pid, lang)
 
     @app.put("/sessions/{sid}/postings/{pid}/text")
-    def session_paste(sid: str, pid: str, request: TextRequest) -> dict:
-        return _call(need_workspace().paste_text, sid, pid, request.text)
+    def session_paste(sid: str, pid: str, request: TextRequest, lang: str = "en") -> dict:
+        return _call(need_workspace().paste_text, sid, pid, request.text, lang)
 
     @app.get("/sessions/{sid}/postings/{pid}/ats")
-    def session_ats(sid: str, pid: str) -> dict:
-        return _call(need_workspace().ats, sid, pid)
+    def session_ats(sid: str, pid: str, lang: str = "en") -> dict:
+        return _call(need_workspace().ats, sid, pid, lang)
 
     @app.get("/sessions/{sid}/postings/{pid}/letter-form")
-    def session_letter_form(sid: str, pid: str) -> dict:
-        return _call(need_workspace().letter_form, sid, pid)
+    def session_letter_form(sid: str, pid: str, lang: str = "en") -> dict:
+        return _call(need_workspace().letter_form, sid, pid, lang)
 
     @app.post("/sessions/{sid}/postings/{pid}/letter")
-    def session_letter(sid: str, pid: str, request: LetterFields) -> dict:
-        return _call(need_workspace().letter, sid, pid, request.fields)
+    def session_letter(sid: str, pid: str, request: LetterFields, lang: str = "en") -> dict:
+        return _call(need_workspace().letter, sid, pid, request.fields, lang)
 
     return app

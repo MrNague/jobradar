@@ -16,6 +16,7 @@ from .index import JobIndex
 from .intake import Intake, build_intake
 from .letterform import default_fields, field_specs, render_letter
 from .matching import rank, score_posting
+from .messages import tr
 from .models import JobPosting
 from .service import ServiceError
 from .sources import arbeitsagentur
@@ -75,19 +76,19 @@ class Workspace:
 
     # ---- helpers ------------------------------------------------------
 
-    def _session(self, sid: str) -> Session:
+    def _session(self, sid: str, lang: str = "en") -> Session:
         try:
             return self._sessions[sid]
         except KeyError:
-            raise ServiceError("not_found", "unknown session: start again from the first page") from None
+            raise ServiceError("not_found", tr(lang, "s_unknown_session")) from None
 
-    def _posting(self, session: Session, pid: str) -> JobPosting:
+    def _posting(self, session: Session, pid: str, lang: str = "en") -> JobPosting:
         for posting in session.postings:
             if posting.id == pid:
                 if pid in session.pasted:
                     return replace(posting, description=session.pasted[pid])
                 return posting
-        raise ServiceError("not_found", f"no posting with id {pid} in this session")
+        raise ServiceError("not_found", tr(lang, "s_no_posting", pid=pid))
 
     def _summary(self, session: Session) -> dict:
         return {
@@ -101,14 +102,14 @@ class Workspace:
 
     # ---- steps --------------------------------------------------------
 
-    def create(self, cv_text: str, description: str) -> dict:
+    def create(self, cv_text: str, description: str, lang: str = "en") -> dict:
         cv_text, description = cv_text.strip(), description.strip()
         if len(cv_text) < 30:
-            raise ServiceError("invalid", "the CV text is empty or too short: upload your CV or paste its text")
+            raise ServiceError("invalid", tr(lang, "s_cv_short"))
         if len(description) < 10:
-            raise ServiceError("invalid", "describe what you are looking for in a few words")
+            raise ServiceError("invalid", tr(lang, "s_desc_short"))
         if len(cv_text) > MAX_CV_CHARS or len(description) > MAX_CV_CHARS:
-            raise ServiceError("invalid", "text too long")
+            raise ServiceError("invalid", tr(lang, "s_too_long"))
 
         intake = build_intake(cv_text, description)
         source, notice = "live", ""
@@ -117,9 +118,9 @@ class Workspace:
         except (OSError, ValueError) as err:
             postings = []
             source = "fallback"
-            notice = f"The live job search is not reachable ({err}). Showing the local example postings instead."
+            notice = tr(lang, "n_offline", err=err)
         if not postings and source == "live":
-            notice = "The search found no posting for these words. Try describing the role differently."
+            notice = tr(lang, "n_none")
         if source == "fallback":
             postings = list(self._fallback)
         index = JobIndex(postings) if postings else None
@@ -130,8 +131,8 @@ class Workspace:
         self._sessions[session.id] = session
         return self._summary(session)
 
-    def overview(self, sid: str) -> dict:
-        session = self._session(sid)
+    def overview(self, sid: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
         out = self._summary(session)
         out["postings"] = [
             {"id": p.id, "title": p.title, "company": p.company, "location": p.location,
@@ -140,8 +141,8 @@ class Workspace:
         ]
         return out
 
-    def ranking(self, sid: str, include_poor: bool = False) -> dict:
-        session = self._session(sid)
+    def ranking(self, sid: str, include_poor: bool = False, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
         rows = []
         if session.index is not None:
             for result in rank(session.index, session.intake.profile):
@@ -169,9 +170,9 @@ class Workspace:
         out["hidden"] = len(session.postings) - len(rows)
         return out
 
-    def posting(self, sid: str, pid: str) -> dict:
-        session = self._session(sid)
-        posting = self._posting(session, pid)
+    def posting(self, sid: str, pid: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        posting = self._posting(session, pid, lang)
         fit = analyze(posting)
         return {
             "id": posting.id, "title": posting.title, "company": posting.company,
@@ -180,42 +181,42 @@ class Workspace:
             "verdict": fit.verdict, "reasons": list(fit.reasons),
         }
 
-    def paste_text(self, sid: str, pid: str, text: str) -> dict:
-        session = self._session(sid)
-        self._posting(session, pid)  # must exist
+    def paste_text(self, sid: str, pid: str, text: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        self._posting(session, pid, lang)  # must exist
         text = text.strip()
         if len(text) < 80:
-            raise ServiceError("invalid", "paste the whole description of the posting (it looks too short)")
+            raise ServiceError("invalid", tr(lang, "s_paste_short"))
         if len(text) > MAX_POSTING_CHARS:
-            raise ServiceError("invalid", "text too long")
+            raise ServiceError("invalid", tr(lang, "s_too_long"))
         session.pasted[pid] = text
         return {"status": "saved", "chars": len(text)}
 
-    def ats(self, sid: str, pid: str) -> dict:
-        session = self._session(sid)
+    def ats(self, sid: str, pid: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
         if pid not in session.pasted:
-            raise ServiceError("invalid", "paste the description of the posting first")
-        posting = self._posting(session, pid)
-        report = ats_report(session.cv_text, f"{posting.title}\n{posting.description}", session.intake.profile)
+            raise ServiceError("invalid", tr(lang, "s_paste_first"))
+        posting = self._posting(session, pid, lang)
+        report = ats_report(session.cv_text, f"{posting.title}\n{posting.description}", session.intake.profile, lang)
         report["posting"] = {"id": posting.id, "title": posting.title, "company": posting.company}
         return report
 
-    def letter_form(self, sid: str, pid: str) -> dict:
-        session = self._session(sid)
-        posting = self._posting(session, pid)
+    def letter_form(self, sid: str, pid: str, lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        posting = self._posting(session, pid, lang)
         values = session.letters.get(pid)
         if values is None:
             matched = score_posting(posting, session.intake.profile).matched
             values = default_fields(posting, session.intake.profile, matched)
         return {"posting": {"id": posting.id, "title": posting.title, "company": posting.company},
-                "fields": field_specs(values)}
+                "fields": field_specs(values, lang)}
 
-    def letter(self, sid: str, pid: str, values: dict[str, str]) -> dict:
-        session = self._session(sid)
-        posting = self._posting(session, pid)
+    def letter(self, sid: str, pid: str, values: dict[str, str], lang: str = "en") -> dict:
+        session = self._session(sid, lang)
+        posting = self._posting(session, pid, lang)
         clean = {k: str(v)[:4000] for k, v in values.items()}
         session.letters[pid] = clean
-        out = render_letter(posting, clean)
+        out = render_letter(posting, clean, lang)
         out["posting"] = {"id": posting.id, "title": posting.title, "company": posting.company}
-        out["fields"] = field_specs(clean)
+        out["fields"] = field_specs(clean, lang)
         return out

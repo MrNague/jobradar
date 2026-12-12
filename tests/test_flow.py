@@ -192,5 +192,36 @@ class WorkspaceTests(unittest.TestCase):
             self.ws.overview(first)
 
 
+class LanguageTests(unittest.TestCase):
+    def test_every_message_exists_in_three_languages(self):
+        from jobradar.messages import M
+
+        for key, variants in M.items():
+            self.assertEqual(len(variants), 3, key)
+            self.assertTrue(all(v.strip() for v in variants), key)
+            # the same placeholders in every language
+            import re
+            holes = [set(re.findall(r"{(\w+)}", v)) for v in variants]
+            self.assertEqual(holes[0], holes[1], key)
+            self.assertEqual(holes[0], holes[2], key)
+
+    def test_errors_and_labels_follow_the_language(self):
+        ws = Workspace(fake_source)
+        with self.assertRaises(ServiceError) as ctx:
+            ws.create("short", DESCRIPTION, "fr")
+        self.assertIn("CV", ctx.exception.message)
+        self.assertIn("trop court", ctx.exception.message)
+        sid = ws.create(CV, DESCRIPTION, "de")["id"]
+        labels = [f["label"] for f in ws.letter_form(sid, "a1", "de")["fields"]]
+        self.assertIn("Dein Name", labels)
+        self.assertIn("Ton nom", [f["label"] for f in ws.letter_form(sid, "a1", "fr")["fields"]])
+        self.assertEqual(ws.letter_form(sid, "a1", "xx")["fields"][0]["label"], "Your name")
+
+    def test_ats_checks_are_translated(self):
+        profile = build_intake(CV, DESCRIPTION).profile
+        labels = [c["label"] for c in ats_report("Kurz", LONG_POSTING, profile, "fr")["checks"]]
+        self.assertIn("Adresse e-mail", labels)
+
+
 if __name__ == "__main__":
     unittest.main()

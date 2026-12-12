@@ -1,15 +1,17 @@
 //! The pages of the guided flow: profile, radar, ranking, CV & ATS, letter.
 //!
-//! Rule (same as `html.rs`): any text that comes from a posting, from the CV or
-//! from the user goes through `esc` before it is put into a page.
+//! Rules: (1) any text that comes from a posting, from the CV or from the user
+//! goes through `esc` before it is put into a page; (2) every sentence the
+//! interface itself says comes from `i18n::t`, so it exists in three languages.
 
 use crate::api::{
     AtsReport, FieldSpec, LetterForm, LetterOut, PostingView, RankRow, Ranking, SessionInfo,
 };
+use crate::i18n::{fill, t, Lang, Ui, COUNTRIES};
 use crate::text::{esc, urlenc};
 use crate::theme::{CSS, JS};
 
-/// Where the user is in the flow. It decides which sidebar steps are links.
+/// Where the user is in the flow. It decides which sidebar entries are links.
 pub struct Where<'a> {
     pub step: u8,
     pub sid: Option<&'a str>,
@@ -27,50 +29,74 @@ fn step_links(w: &Where) -> [Option<String>; 5] {
     [Some("/".to_string()), session, ranking, job, letter]
 }
 
-fn sidebar(w: &Where) -> String {
-    const NAMES: [&str; 5] = ["Profile", "Radar", "Ranking", "CV and ATS", "Cover letter"];
-    let links = step_links(w);
-    let mut items = String::new();
-    for (i, name) in NAMES.iter().enumerate() {
-        let n = (i + 1) as u8;
-        let class = if n == w.step {
-            "step on"
-        } else if n < w.step {
-            "step done"
-        } else {
-            "step"
-        };
-        let mark = if n < w.step { "&#10003;".to_string() } else { n.to_string() };
-        match &links[i] {
-            Some(href) => items.push_str(&format!(
-                "<li><a class=\"{class}\" href=\"{href}\"><b>{mark}</b><span>{name}</span></a></li>"
-            )),
-            None => items.push_str(&format!(
-                "<li><span class=\"step off\"><b>{n}</b><span>{name}</span></span></li>"
-            )),
-        }
-    }
+fn location_box(ui: &Ui) -> String {
+    let l = ui.lang;
+    let options: String = COUNTRIES
+        .iter()
+        .map(|(code, name, _)| {
+            let selected = if *code == ui.country { " selected" } else { "" };
+            format!("<option value=\"{code}\"{selected}>{}</option>", esc(name))
+        })
+        .collect();
+    let blank = if ui.country.is_empty() { " selected" } else { "" };
+    let links: String = [("en", "EN"), ("fr", "FR"), ("de", "DE")]
+        .iter()
+        .map(|(code, label)| {
+            let on = if Lang::from_code(code) == Some(l) { " class=\"on\" aria-current=\"true\"" } else { "" };
+            format!("<a href=\"/lang?lang={code}\"{on}>{label}</a>")
+        })
+        .collect();
     format!(
-        "<aside class=\"side\"><div class=\"logo\"><i></i>JobRadar</div>\
-         <a class=\"new\" href=\"/\">+ New search</a>\
-         <nav aria-label=\"Steps\"><ol class=\"steps\">{items}</ol></nav>\
-         <div class=\"privacy\">Your CV stays on this computer. Only short search words go to the job board. \
-         Nothing is sent to an employer.</div></aside>"
+        "<form class=\"loc\" method=\"get\" action=\"/lang\">\
+         <label for=\"country\">{}</label>\
+         <select id=\"country\" name=\"country\" data-submit=\"1\"><option value=\"\" disabled{blank}>-</option>{options}</select>\
+         <noscript><button class=\"btn small\" type=\"submit\">OK</button></noscript>\
+         <span class=\"hint\" style=\"color:#94a3b8\">{}</span><div class=\"langs\">{links}</div></form>",
+        t(l, "country"),
+        t(l, "language")
     )
 }
 
-pub fn shell(w: &Where, title: &str, body: &str) -> String {
+fn sidebar(ui: &Ui, w: &Where) -> String {
+    let l = ui.lang;
+    const KEYS: [&str; 5] = ["nav_profile", "nav_radar", "nav_ranking", "nav_cv", "nav_letter"];
+    let links = step_links(w);
+    let mut items = String::new();
+    for (i, key) in KEYS.iter().enumerate() {
+        let n = (i + 1) as u8;
+        let name = t(l, key);
+        match &links[i] {
+            Some(href) if n == w.step => items.push_str(&format!(
+                "<li><a class=\"on\" href=\"{href}\" aria-current=\"page\">{name}</a></li>"
+            )),
+            Some(href) => items.push_str(&format!("<li><a href=\"{href}\">{name}</a></li>")),
+            None => items.push_str(&format!("<li><span class=\"off\">{name}</span></li>")),
+        }
+    }
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        "<aside class=\"side\"><div class=\"logo\">JobRadar</div>\
+         <a class=\"new\" href=\"/\">+ {}</a>\
+         <nav aria-label=\"Steps\"><ul class=\"nav\">{items}</ul></nav>{}\
+         <div class=\"privacy\">{}</div></aside>",
+        t(l, "new_search"),
+        location_box(ui),
+        t(l, "privacy")
+    )
+}
+
+pub fn shell(ui: &Ui, w: &Where, title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{} - JobRadar</title><style>{}</style></head><body>\
          <div class=\"app\">{}<main class=\"main\">{}</main></div>\
-         <div class=\"overlay\" id=\"overlay\" role=\"status\"><div><div class=\"radar\"></div>\
-         <p id=\"overlay-text\">Working...</p></div></div>\
+         <div class=\"overlay\" id=\"overlay\" role=\"status\"><div><div class=\"spin\"></div>\
+         <p id=\"overlay-text\"></p></div></div>\
          <script>{}</script></body></html>",
+        ui.lang.code(),
         esc(title),
         CSS,
-        sidebar(w),
+        sidebar(ui, w),
         body,
         JS
     )
@@ -94,78 +120,89 @@ fn error_box(message: Option<&str>) -> String {
     }
 }
 
-fn ring(percent: u32, big: bool) -> String {
-    let tone = if percent >= 65 {
-        ""
-    } else if percent >= 40 {
-        " mid"
-    } else {
-        " low"
-    };
+/// Five stars, filled in proportion to the percentage (100 % = 5 stars).
+fn stars(l: Lang, percent: u32, big: bool) -> String {
+    let value = format!("{:.1}", percent.min(100) as f64 / 20.0);
     let size = if big { " big" } else { "" };
     format!(
-        "<div class=\"ring{tone}{size}\" style=\"--p:{percent}\" role=\"img\" aria-label=\"{percent} percent\"><b>{percent}</b></div>"
+        "<span class=\"stars{size}\" style=\"--s:{value}\" role=\"img\" aria-label=\"{}\">&#9733;&#9733;&#9733;&#9733;&#9733;</span>",
+        esc(&fill(t(l, "stars"), &value))
     )
 }
 
-fn verdict_badge(verdict: &str) -> String {
-    let (class, label) = match verdict {
-        "good" => ("good", "good fit"),
-        "maybe" => ("maybe", "check details"),
-        "poor" => ("poor", "weak fit"),
+fn verdict_badge(l: Lang, verdict: &str) -> String {
+    let (class, key) = match verdict {
+        "good" => ("good", "v_good"),
+        "maybe" => ("maybe", "v_maybe"),
+        "poor" => ("poor", "v_poor"),
         _ => return String::new(),
     };
-    format!("<span class=\"badge {class}\">{label}</span>")
+    format!("<span class=\"badge {class}\">{}</span>", t(l, key))
+}
+
+fn eyebrow(l: Lang, step: u8, name_key: &str) -> String {
+    format!(
+        "<div class=\"eyebrow\">{} &middot; {}</div>",
+        fill(t(l, "step"), &step.to_string()),
+        t(l, name_key)
+    )
 }
 
 // ---- 1. profile ------------------------------------------------------------
 
-pub fn onboarding_page(cv: &str, description: &str, error: Option<&str>) -> String {
+pub fn onboarding_page(ui: &Ui, cv: &str, description: &str, error: Option<&str>) -> String {
+    let l = ui.lang;
     let w = Where { step: 1, sid: None, pid: None };
-    let examples = [
-        "Working student in AI / LLM, 20 hours a week, near Kassel, Python and RAG.",
-        "Internship in data engineering, remote is fine, Python and SQL.",
-        "Junior software developer, full time, Berlin or remote.",
-    ];
-    let example_chips: String = examples
+    let example_chips: String = ["ob_ex1", "ob_ex2", "ob_ex3"]
         .iter()
-        .map(|e| {
+        .map(|k| {
             format!(
                 "<button type=\"button\" class=\"chip\" data-fill=\"{}\" data-into=\"description\">{}</button>",
-                esc(e),
-                esc(e)
+                esc(t(l, k)),
+                esc(t(l, k))
             )
         })
         .collect();
     let body = format!(
-        "<div class=\"eyebrow\">Step 1 &middot; Your profile</div>\
-         <h1><span class=\"grad\">Tell JobRadar who you are</span><br>and what you want.</h1>\
-         <p class=\"lead\">Two things only: your CV and a few lines about your needs. \
-         JobRadar searches the job board from your words, then ranks what it finds.</p>{}\
-         <form method=\"post\" action=\"/start\" data-busy=\"Scanning the job board...\">\
-         <div class=\"grid2\">\
-         <section class=\"card\"><label for=\"cvtext\">1. Your CV</label>\
-         <label class=\"drop\" id=\"drop\" for=\"cvfile\"><input type=\"file\" id=\"cvfile\" accept=\".pdf,.txt,.md\">\
-         <strong>Drop your CV here or click to choose</strong><span class=\"hint\">PDF, TXT or MD, up to 5 MB</span></label>\
+        "<div class=\"col\"><h1>{}</h1><p class=\"lead\">{}</p>{}\
+         <form method=\"post\" action=\"/start\" data-busy=\"{}\">\
+         <section class=\"card\"><label for=\"cvtext\">{}</label>\
+         <label class=\"drop\" id=\"drop\" for=\"cvfile\" data-m-reading=\"{}\" data-m-done=\"{}\" data-m-big=\"{}\" data-m-net=\"{}\">\
+         <input type=\"file\" id=\"cvfile\" accept=\".pdf,.txt,.md\"><strong>{}</strong><span class=\"hint\">{}</span></label>\
          <div class=\"status\" id=\"cvstatus\" aria-live=\"polite\"></div>\
-         <textarea id=\"cvtext\" name=\"cv_text\" rows=\"9\" placeholder=\"...or paste the text of your CV\" required>{}</textarea></section>\
-         <section class=\"card\"><label for=\"description\">2. Your profile, needs and expectations</label>\
-         <textarea id=\"description\" name=\"description\" rows=\"11\" required \
-         placeholder=\"What are you studying? What do you want to do? Where, how many hours, remote or on site, what matters to you?\">{}</textarea>\
-         <div class=\"hint\" style=\"margin:10px 0 4px\">Examples, click to try:</div><div class=\"chips\">{}</div></section>\
-         </div><div class=\"row\" style=\"margin-top:22px\"><button class=\"btn\" type=\"submit\">Launch the radar &rarr;</button>\
-         <span class=\"hint\">You can review and edit the CV text before you launch.</span></div></form>",
+         <textarea id=\"cvtext\" name=\"cv_text\" rows=\"7\" placeholder=\"{}\" required>{}</textarea></section>\
+         <section class=\"card\"><label for=\"description\">{}</label>\
+         <textarea id=\"description\" name=\"description\" rows=\"6\" placeholder=\"{}\" required>{}</textarea>\
+         <div class=\"hint\" style=\"margin-top:8px\">{}</div><div class=\"chips\">{}</div></section>\
+         <div class=\"row\"><button class=\"btn\" type=\"submit\">{}</button><span class=\"hint\">{}</span></div></form></div>",
+        t(l, "ob_title"),
+        t(l, "ob_lead"),
         error_box(error),
+        esc(t(l, "ob_busy")),
+        t(l, "ob_cv"),
+        esc(t(l, "js_reading")),
+        esc(t(l, "js_done")),
+        esc(t(l, "js_big")),
+        esc(t(l, "js_net")),
+        t(l, "ob_drop"),
+        t(l, "ob_drop_hint"),
+        esc(t(l, "ob_paste")),
         esc(cv),
+        t(l, "ob_desc"),
+        esc(t(l, "ob_desc_ph")),
         esc(description),
-        example_chips
+        t(l, "ob_examples"),
+        example_chips,
+        t(l, "ob_go"),
+        t(l, "ob_review")
     );
-    shell(&w, "Profile", &body)
+    shell(ui, &w, t(l, "nav_profile"), &body)
 }
 
 // ---- 2. radar ------------------------------------------------------------
 
-pub fn radar_page(info: &SessionInfo) -> String {
+pub fn radar_page(ui: &Ui, info: &SessionInfo) -> String {
+    let l = ui.lang;
     let w = Where { step: 2, sid: Some(info.id.as_str()), pid: None };
     let sid = urlenc(&info.id);
     let u = &info.understood;
@@ -174,188 +211,216 @@ pub fn radar_page(info: &SessionInfo) -> String {
         understood.push(u.kind.clone());
     }
     if !u.place.is_empty() {
-        understood.push(format!("near {}", u.place));
+        understood.push(fill(t(l, "rd_near"), &u.place));
     }
     if u.hours > 0 {
-        understood.push(format!("{} h/week", u.hours));
+        understood.push(fill(t(l, "rd_hours"), &u.hours.to_string()));
     }
-    understood.push(if u.remote_ok { "remote ok".to_string() } else { "on site".to_string() });
+    understood.push(t(l, if u.remote_ok { "rd_remote" } else { "rd_onsite" }).to_string());
 
     let source = if info.source == "live" {
-        "<span class=\"badge live\">live job board</span>"
+        format!("<span class=\"badge good\">{}</span>", t(l, "rd_live"))
     } else {
-        "<span class=\"badge maybe\">local examples</span>"
+        format!("<span class=\"badge maybe\">{}</span>", t(l, "rd_local"))
     };
     let notice = if info.notice.is_empty() {
         String::new()
     } else {
         format!("<div class=\"notice\">{}</div>", esc(&info.notice))
     };
+    let skills = if u.skills.is_empty() {
+        format!("<p class=\"hint\">{}</p>", t(l, "rd_noskill"))
+    } else {
+        format!("<p class=\"hint\">{}</p>{}", t(l, "rd_skills"), chips(&u.skills, "ok"))
+    };
 
     let mut body = format!(
-        "<div class=\"eyebrow\">Step 2 &middot; Radar</div>\
-         <h1><span class=\"grad\">{} postings</span> on the radar</h1>\
-         <div class=\"row\">{}<span class=\"hint\">searched for: {}</span></div>{}\
-         <h2>What I understood from you</h2>{}{}",
-        info.count,
+        "<div class=\"col wide\">{}<h1>{}</h1><div class=\"row\">{}<span class=\"hint\">{} {}</span></div>{}\
+         <h2>{}</h2>{}{}",
+        eyebrow(l, 2, "nav_radar"),
+        esc(&fill(t(l, "rd_found"), &info.count.to_string())),
         source,
+        t(l, "rd_searched"),
         esc(&info.queries.join(" / ")),
         notice,
+        t(l, "rd_understood"),
         chips(&understood, ""),
-        if u.skills.is_empty() {
-            "<p class=\"hint\">No technical skill was recognised. Add tool names to your description for better results.</p>"
-                .to_string()
-        } else {
-            format!("<p class=\"hint\">Skills found in your CV and text:</p>{}", chips(&u.skills, "ok"))
-        }
+        skills
     );
 
     if info.count > 0 {
         body.push_str(&format!(
-            "<section class=\"card ask\"><div><h2>Check how well they match your profile?</h2>\
-             <p>I compare each posting with your CV and your wishes, then rank them from most to least compatible.</p></div>\
-             <div class=\"row\"><a class=\"btn\" href=\"/s/{sid}/ranking\">Yes, rank them &rarr;</a>\
-             <a class=\"btn ghost\" href=\"#all\">Just show the list</a></div></section>\
-             <h2 id=\"all\">All postings found</h2><div class=\"list\">"
+            "<section class=\"card ask\" style=\"margin-top:20px\"><div><h2>{}</h2><p>{}</p></div>\
+             <div class=\"row\"><a class=\"btn\" href=\"/s/{sid}/ranking\">{} &rarr;</a>\
+             <a class=\"btn ghost\" href=\"#all\">{}</a></div></section>\
+             <h2 id=\"all\">{}</h2>",
+            t(l, "rd_ask_h"),
+            t(l, "rd_ask_p"),
+            t(l, "rd_yes"),
+            t(l, "rd_no"),
+            t(l, "rd_all")
         ));
-        for (i, p) in info.postings.iter().enumerate() {
-            let home = if p.remote { " &middot; home office possible" } else { "" };
+        for p in info.postings.iter() {
+            let home = if p.remote {
+                format!(" &middot; {}", t(l, "rd_home"))
+            } else {
+                String::new()
+            };
             body.push_str(&format!(
-                "<a class=\"card job\" style=\"--i:{}\" href=\"/s/{}/p/{}\"><div class=\"body\"><h3>{}</h3>\
-                 <div class=\"meta\">{} &middot; {}{}</div></div><span class=\"hint\">open &rarr;</span></a>",
-                i.min(12),
+                "<a class=\"card job\" href=\"/s/{}/p/{}\"><div class=\"body\"><h3>{}</h3>\
+                 <div class=\"meta\">{} &middot; {}{}</div></div><span class=\"hint\">{} &rarr;</span></a>",
                 sid,
                 urlenc(&p.id),
                 esc(&p.title),
                 esc(&p.company),
                 esc(&p.location),
-                home
+                home,
+                t(l, "rd_open")
             ));
         }
-        body.push_str("</div>");
     } else {
-        body.push_str(
-            "<section class=\"card\"><h2 style=\"margin-top:0\">Nothing found</h2>\
-             <p>Try again with other words: a job title, a tool, a city.</p>\
-             <a class=\"btn\" href=\"/\">Change my description</a></section>",
-        );
+        body.push_str(&format!(
+            "<section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><p>{}</p>\
+             <a class=\"btn\" href=\"/\">{}</a></section>",
+            t(l, "rd_none_h"),
+            t(l, "rd_none_p"),
+            t(l, "rd_change")
+        ));
     }
-    shell(&w, "Radar", &body)
+    body.push_str("</div>");
+    shell(ui, &w, t(l, "nav_radar"), &body)
 }
 
 // ---- 3. ranking ------------------------------------------------------------
 
-fn rank_card(sid: &str, row: &RankRow, index: usize) -> String {
-    let home = if row.remote { " &middot; home office possible" } else { "" };
-    let saved = if row.has_text {
-        "<span class=\"chip ok\">description saved</span>"
+fn rank_card(l: Lang, sid: &str, row: &RankRow) -> String {
+    let home = if row.remote {
+        format!(" &middot; {}", t(l, "rd_home"))
     } else {
-        ""
+        String::new()
+    };
+    let saved = if row.has_text {
+        format!("<span class=\"chip ok\">{}</span>", t(l, "rk_saved"))
+    } else {
+        String::new()
     };
     let reasons: Vec<String> = row.reasons.iter().chain(row.notes.iter()).cloned().collect();
+    let reasons_html = if reasons.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"hint\">{}</div>", esc(&reasons.join(" | ")))
+    };
     format!(
-        "<article class=\"card job\" style=\"--i:{}\">{}<div class=\"body\">\
-         <div class=\"row\"><h3>{}</h3>{}{}</div>\
+        "<article class=\"card job\"><div class=\"body\"><div class=\"row\" style=\"gap:8px\"><h3>{}</h3>{}{}</div>\
          <div class=\"meta\">{} &middot; {}{}</div>{}{}{}</div>\
-         <a class=\"btn small\" href=\"/s/{}/p/{}\">Improve my CV &rarr;</a></article>",
-        index.min(14),
-        ring(row.percent, false),
+         <div class=\"score\">{}<span class=\"pct\">{} %</span>\
+         <a class=\"btn small\" style=\"margin-top:8px\" href=\"/s/{}/p/{}\">{}</a></div></article>",
         esc(&row.title),
-        verdict_badge(&row.verdict),
+        verdict_badge(l, &row.verdict),
         saved,
         esc(&row.company),
         esc(&row.location),
         home,
         chips(&row.matched, "ok"),
         chips(&row.gaps, "gap"),
-        if reasons.is_empty() {
-            String::new()
-        } else {
-            format!("<div class=\"hint\">{}</div>", esc(&reasons.join(" | ")))
-        },
+        reasons_html,
+        stars(l, row.percent, false),
+        row.percent,
         urlenc(sid),
-        urlenc(&row.id)
+        urlenc(&row.id),
+        t(l, "rk_improve")
     )
 }
 
-pub fn ranking_page(sid: &str, ranking: &Ranking, all: bool) -> String {
+pub fn ranking_page(ui: &Ui, sid: &str, ranking: &Ranking, all: bool) -> String {
+    let l = ui.lang;
     let w = Where { step: 3, sid: Some(sid), pid: None };
     let mut body = format!(
-        "<div class=\"eyebrow\">Step 3 &middot; Ranking</div>\
-         <h1>From <span class=\"grad\">most to least compatible</span></h1>\
-         <p class=\"lead\">The score mixes the skills a posting asks for (the ones you have are green, the missing ones dashed) \
-         with how close its text is to your CV and wishes. It is a guide, not a verdict.</p>"
+        "<div class=\"col wide\">{}<h1>{}</h1><p class=\"lead\">{}</p>",
+        eyebrow(l, 3, "nav_ranking"),
+        t(l, "rk_title"),
+        t(l, "rk_lead")
     );
     if ranking.hidden > 0 && !all {
         body.push_str(&format!(
-            "<p class=\"hint\">{} posting(s) are hidden because they look unrelated to a technical role. \
-             <a href=\"/s/{}/ranking?all=1\">Show them</a></p>",
-            ranking.hidden,
-            urlenc(sid)
+            "<p class=\"hint\">{} <a href=\"/s/{}/ranking?all=1\">{}</a></p>",
+            esc(&fill(t(l, "rk_hidden"), &ranking.hidden.to_string())),
+            urlenc(sid),
+            t(l, "rk_show")
         ));
     } else if all {
         body.push_str(&format!(
-            "<p class=\"hint\"><a href=\"/s/{}/ranking\">Hide weak fits</a></p>",
-            urlenc(sid)
+            "<p class=\"hint\"><a href=\"/s/{}/ranking\">{}</a></p>",
+            urlenc(sid),
+            t(l, "rk_hide")
         ));
     }
     if ranking.rows.is_empty() {
-        body.push_str("<section class=\"card\">No posting to rank.</section>");
+        body.push_str(&format!("<section class=\"card\">{}</section>", t(l, "rk_empty")));
     } else {
-        body.push_str("<div class=\"list\">");
-        for (i, row) in ranking.rows.iter().enumerate() {
-            body.push_str(&rank_card(sid, row, i));
+        for row in ranking.rows.iter() {
+            body.push_str(&rank_card(l, sid, row));
         }
-        body.push_str("</div>");
     }
-    body.push_str(
-        "<p class=\"hint\" style=\"margin-top:24px\">Next: pick a posting, paste its description, and JobRadar \
-         shows how to adapt your CV so that an applicant-tracking system reads it well.</p>",
-    );
-    shell(&w, "Ranking", &body)
+    body.push_str(&format!("<p class=\"hint\" style=\"margin-top:20px\">{}</p></div>", t(l, "rk_next")));
+    shell(ui, &w, t(l, "nav_ranking"), &body)
 }
 
 // ---- 4. CV and ATS -------------------------------------------------------
 
-pub fn job_page(sid: &str, p: &PostingView, error: Option<&str>) -> String {
+pub fn job_page(ui: &Ui, sid: &str, p: &PostingView, error: Option<&str>) -> String {
+    let l = ui.lang;
     let w = Where { step: 4, sid: Some(sid), pid: Some(p.id.as_str()) };
     let base = format!("/s/{}/p/{}", urlenc(sid), urlenc(&p.id));
     let link = if p.url.is_empty() {
         String::new()
     } else {
         format!(
-            "<a class=\"btn ghost small\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the posting &#8599;</a>",
-            esc(&p.url)
+            "<a class=\"btn ghost small\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{} &#8599;</a>",
+            esc(&p.url),
+            t(l, "jb_open")
         )
     };
     let saved = if p.has_text {
         format!(
-            "<div class=\"notice\" style=\"border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:#a7f3d0\">\
-             Description saved. <a href=\"{base}/cv\">See the CV analysis</a> or <a href=\"{base}/letter\">write the letter</a>. \
-             Paste again below to replace it.</div>"
+            "<div class=\"notice ok\">{} <a href=\"{base}/cv\">{}</a> {} <a href=\"{base}/letter\">{}</a>. {}</div>",
+            t(l, "jb_saved"),
+            t(l, "jb_see"),
+            t(l, "jb_or"),
+            t(l, "jb_write"),
+            t(l, "jb_again")
         )
     } else {
         String::new()
     };
     let body = format!(
-        "<div class=\"eyebrow\">Step 4 &middot; CV and ATS</div><h1>{}</h1>\
-         <div class=\"row\"><span class=\"hint\">{} &middot; {}</span>{}{}</div>{}{}\
-         <section class=\"card\" style=\"margin-top:22px\"><h2 style=\"margin-top:0\">Give JobRadar the full text of the posting</h2>\
-         <ol class=\"steps-help\"><li>Open the posting with the button above.</li>\
-         <li>Select the whole description and copy it.</li><li>Paste it here. JobRadar then compares it with your CV.</li></ol>\
-         <form method=\"post\" action=\"{base}/text\" data-busy=\"Comparing your CV with the posting...\">\
-         <label for=\"posting_text\" class=\"lab\">Posting description</label>\
-         <textarea id=\"posting_text\" name=\"text\" rows=\"12\" required placeholder=\"Paste the posting here\"></textarea>\
-         <div class=\"row\" style=\"margin-top:16px\"><button class=\"btn\" type=\"submit\">Analyse my CV for this posting &rarr;</button></div></form></section>",
+        "<div class=\"col\">{}<h1>{}</h1>\
+         <div class=\"row\"><span class=\"hint\">{} &middot; {}</span>{}{}</div>\
+         <div style=\"margin-top:16px\">{}{}</div>\
+         <section class=\"card\"><h2 style=\"margin-top:0\">{}</h2>\
+         <ol class=\"help\"><li>{}</li><li>{}</li><li>{}</li></ol>\
+         <form method=\"post\" action=\"{base}/text\" data-busy=\"{}\">\
+         <label for=\"posting_text\">{}</label>\
+         <textarea id=\"posting_text\" name=\"text\" rows=\"11\" required placeholder=\"{}\"></textarea>\
+         <div class=\"row\" style=\"margin-top:14px\"><button class=\"btn\" type=\"submit\">{} &rarr;</button></div></form></section></div>",
+        eyebrow(l, 4, "nav_cv"),
         esc(&p.title),
         esc(&p.company),
         esc(&p.location),
-        verdict_badge(&p.verdict),
+        verdict_badge(l, &p.verdict),
         link,
         error_box(error),
-        saved
+        saved,
+        t(l, "jb_h"),
+        t(l, "jb_s1"),
+        t(l, "jb_s2"),
+        t(l, "jb_s3"),
+        esc(t(l, "jb_busy")),
+        t(l, "jb_label"),
+        esc(t(l, "jb_ph")),
+        t(l, "jb_go")
     );
-    shell(&w, &p.title, &body)
+    shell(ui, &w, &p.title, &body)
 }
 
 fn check_list(report: &AtsReport) -> String {
@@ -377,46 +442,61 @@ fn check_list(report: &AtsReport) -> String {
     out
 }
 
-pub fn ats_page(sid: &str, pid: &str, title: &str, r: &AtsReport) -> String {
+fn labelled(label: &str, chips_html: String) -> String {
+    if chips_html.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"lab\">{}</div>{}", esc(label), chips_html)
+    }
+}
+
+pub fn ats_page(ui: &Ui, sid: &str, pid: &str, title: &str, r: &AtsReport) -> String {
+    let l = ui.lang;
     let w = Where { step: 4, sid: Some(sid), pid: Some(pid) };
     let base = format!("/s/{}/p/{}", urlenc(sid), urlenc(pid));
-    let tips: String = r.tips.iter().map(|t| format!("<li>{}</li>", esc(t))).collect();
+    let tips: String = r.tips.iter().map(|x| format!("<li>{}</li>", esc(x))).collect();
     let summary = if r.summary_suggestion.is_empty() {
         String::new()
     } else {
         format!(
-            "<section class=\"card\"><h2 style=\"margin-top:0\">A summary line you can adapt</h2>\
-             <p class=\"hint\">Built only from skills already on your CV. Rewrite it in your own words.</p>\
-             <pre class=\"mono\" id=\"summary\">{}</pre>\
-             <button type=\"button\" class=\"btn ghost small\" data-copy=\"summary\">Copy</button></section>",
-            esc(&r.summary_suggestion)
+            "<section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><p class=\"hint\">{}</p>\
+             <pre class=\"box\" id=\"summary\">{}</pre>\
+             <button type=\"button\" class=\"btn ghost small\" data-copy=\"summary\" data-done=\"{}\">{}</button></section>",
+            t(l, "at_summary"),
+            t(l, "at_summary_p"),
+            esc(&r.summary_suggestion),
+            esc(t(l, "copied")),
+            t(l, "at_copy")
         )
     };
     let body = format!(
-        "<div class=\"eyebrow\">Step 4 &middot; CV and ATS</div><h1>Your CV against <span class=\"grad\">{}</span></h1>\
-         <div class=\"grid2\" style=\"margin-top:20px\">\
-         <section class=\"card row\">{}<div><h2 style=\"margin:0\">Keyword match</h2>\
-         <p class=\"hint\" style=\"margin:4px 0 0\">Share of the posting's important words that your CV already contains.</p></div></section>\
-         <section class=\"card\"><h2 style=\"margin-top:0\">Ready to read?</h2>{}</section></div>\
-         <section class=\"card\" style=\"margin-top:18px\"><h2 style=\"margin-top:0\">Words</h2>\
-         <div class=\"lab\">Already on your CV</div>{}\
-         <div class=\"lab\">You said you have these, but the CV does not show them: add them</div>{}\
-         <div class=\"lab\">Asked by the posting, not on your CV or in your profile</div>{}\
-         <div class=\"lab\">Other words the posting repeats</div>{}</section>\
-         <section class=\"card\" style=\"margin:18px 0\"><h2 style=\"margin-top:0\">What to change</h2><ul>{}</ul></section>{}\
-         <div class=\"row\" style=\"margin-top:22px\"><a class=\"btn\" href=\"{base}/letter\">Write the cover letter &rarr;</a>\
-         <a class=\"btn ghost\" href=\"{base}\">Paste another description</a></div>",
-        esc(title),
-        ring(r.score, true),
+        "<div class=\"col wide\">{}<h1>{}</h1>\
+         <div class=\"cols2\"><section class=\"card\"><div class=\"row\">{}<div><h2 style=\"margin:0\">{} &middot; {} %</h2>\
+         <p class=\"hint\" style=\"margin:4px 0 0\">{}</p></div></div></section>\
+         <section class=\"card\"><h2 style=\"margin-top:0\">{}</h2>{}</section></div>\
+         <section class=\"card\">{}{}{}{}</section>\
+         <section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><ul>{}</ul></section>{}\
+         <div class=\"row\"><a class=\"btn\" href=\"{base}/letter\">{} &rarr;</a>\
+         <a class=\"btn ghost\" href=\"{base}\">{}</a></div></div>",
+        eyebrow(l, 4, "nav_cv"),
+        esc(&fill(t(l, "at_title"), title)),
+        stars(l, r.score, true),
+        t(l, "at_score_h"),
+        r.score,
+        t(l, "at_score_p"),
+        t(l, "at_ready"),
         check_list(r),
-        chips(&r.found, "ok"),
-        chips(&r.add_to_cv, "warn"),
-        chips(&r.gaps, "gap"),
-        chips(&r.missing_other, "gap"),
+        labelled(t(l, "at_found"), chips(&r.found, "ok")),
+        labelled(t(l, "at_add"), chips(&r.add_to_cv, "warn")),
+        labelled(t(l, "at_gaps"), chips(&r.gaps, "gap")),
+        labelled(t(l, "at_other"), chips(&r.missing_other, "gap")),
+        t(l, "at_change"),
         tips,
-        summary
+        summary,
+        t(l, "at_letter"),
+        t(l, "at_another")
     );
-    shell(&w, "CV and ATS", &body)
+    shell(ui, &w, t(l, "nav_cv"), &body)
 }
 
 // ---- 5. letter -------------------------------------------------------------
@@ -438,7 +518,7 @@ fn field_html(f: &FieldSpec) -> String {
         )
     };
     format!(
-        "<div class=\"field\"><label for=\"f_{}\">{}{}</label><div class=\"hint\" style=\"margin:-4px 0 6px\">{}</div>{}</div>",
+        "<div class=\"field\"><label for=\"f_{}\">{}{}</label><div class=\"hint\" style=\"margin:-2px 0 6px\">{}</div>{}</div>",
         esc(&f.key),
         esc(&f.label),
         star,
@@ -447,7 +527,8 @@ fn field_html(f: &FieldSpec) -> String {
     )
 }
 
-pub fn letter_page(sid: &str, pid: &str, form: &LetterForm, out: Option<&LetterOut>) -> String {
+pub fn letter_page(ui: &Ui, sid: &str, pid: &str, form: &LetterForm, out: Option<&LetterOut>) -> String {
+    let l = ui.lang;
     let w = Where { step: 5, sid: Some(sid), pid: Some(pid) };
     let base = format!("/s/{}/p/{}", urlenc(sid), urlenc(pid));
     let fields: &[FieldSpec] = match out {
@@ -456,48 +537,61 @@ pub fn letter_page(sid: &str, pid: &str, form: &LetterForm, out: Option<&LetterO
     };
     let inputs: String = fields.iter().map(field_html).collect();
     let result = match out {
-        None => "<section class=\"card\"><h2 style=\"margin-top:0\">Your letter appears here</h2>\
-                 <p class=\"hint\">Fill in the fields and press the button. JobRadar writes only the frame: \
-                 every claim about you comes from your own words.</p></section>"
-            .to_string(),
+        None => format!(
+            "<section class=\"card\"><h2 style=\"margin-top:0\">{}</h2><p class=\"hint\">{}</p></section>",
+            t(l, "lt_ph_h"),
+            t(l, "lt_ph_p")
+        ),
         Some(o) => {
             let missing = if o.missing.is_empty() {
                 String::new()
             } else {
                 format!(
-                    "<div class=\"notice\">Still empty: {}. The letter is shorter without them.</div>",
-                    esc(&o.missing.join(", "))
+                    "<div class=\"notice\">{}</div>",
+                    esc(&fill(t(l, "lt_missing"), &o.missing.join(", ")))
                 )
             };
             format!(
-                "{}<section class=\"card\"><div class=\"lab\">Subject</div><div class=\"mono\" id=\"subject\" style=\"padding:10px 14px\">{}</div>\
-                 <div class=\"lab\" style=\"margin-top:14px\">Letter</div><pre class=\"letter\" id=\"letter\">{}</pre>\
-                 <div class=\"row\"><button type=\"button\" class=\"btn small\" data-copy=\"letter\">Copy the letter</button>\
-                 <button type=\"button\" class=\"btn ghost small\" data-download=\"letter\" data-name=\"cover-letter.txt\">Download .txt</button></div>\
-                 <p class=\"hint\">JobRadar does not send anything. Copy the letter into your own e-mail or application form.</p></section>",
+                "{}<section class=\"card\"><div class=\"lab\">{}</div><div class=\"box\" id=\"subject\">{}</div>\
+                 <div class=\"lab\">{}</div><pre class=\"letter\" id=\"letter\">{}</pre>\
+                 <div class=\"row\"><button type=\"button\" class=\"btn small\" data-copy=\"letter\" data-done=\"{}\">{}</button>\
+                 <button type=\"button\" class=\"btn ghost small\" data-download=\"letter\" data-name=\"cover-letter.txt\">{}</button></div>\
+                 <p class=\"hint\">{}</p></section>",
                 missing,
+                t(l, "lt_subject"),
                 esc(&o.subject),
-                esc(&o.body)
+                t(l, "lt_letter"),
+                esc(&o.body),
+                esc(t(l, "copied")),
+                t(l, "lt_copy"),
+                t(l, "lt_dl"),
+                t(l, "lt_nosend")
             )
         }
     };
     let body = format!(
-        "<div class=\"eyebrow\">Step 5 &middot; Cover letter</div>\
-         <h1>A letter for <span class=\"grad\">{}</span></h1>\
-         <div class=\"grid2\" style=\"margin-top:20px\"><form method=\"post\" action=\"{base}/letter\" class=\"card\">{}\
-         <div class=\"row\"><button class=\"btn\" type=\"submit\">Write my letter &rarr;</button>\
-         <a class=\"btn ghost\" href=\"{base}/cv\">&larr; CV analysis</a></div></form><div>{}</div></div>",
-        esc(&form.posting.title),
+        "<div class=\"col wide\">{}<h1>{}</h1>\
+         <div class=\"cols2\"><form method=\"post\" action=\"{base}/letter\" class=\"card\">{}\
+         <div class=\"row\"><button class=\"btn\" type=\"submit\">{} &rarr;</button>\
+         <a class=\"btn ghost\" href=\"{base}/cv\">&larr; {}</a></div></form><div>{}</div></div></div>",
+        eyebrow(l, 5, "nav_letter"),
+        esc(&fill(t(l, "lt_title"), &form.posting.title)),
         inputs,
+        t(l, "lt_go"),
+        t(l, "lt_back"),
         result
     );
-    shell(&w, "Cover letter", &body)
+    shell(ui, &w, t(l, "nav_letter"), &body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::{Check, PostingRef};
+
+    fn ui(lang: Lang) -> Ui {
+        Ui { lang, country: String::new() }
+    }
 
     fn row(title: &str) -> RankRow {
         RankRow {
@@ -519,7 +613,7 @@ mod tests {
 
     #[test]
     fn onboarding_escapes_what_the_user_typed() {
-        let page = onboarding_page("</textarea><script>alert(1)</script>", "<b>x</b>", Some("bad <i>"));
+        let page = onboarding_page(&ui(Lang::En), "</textarea><script>alert(1)</script>", "<b>x</b>", Some("bad <i>"));
         assert!(!page.contains("</textarea><script>alert(1)"));
         assert!(page.contains("&lt;/textarea&gt;&lt;script&gt;"));
         assert!(page.contains("&lt;b&gt;x&lt;/b&gt;"));
@@ -527,25 +621,63 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_links_only_reachable_steps() {
-        let first = onboarding_page("", "", None);
-        assert!(first.contains("step off"));
-        assert!(!first.contains("/s/"));
-        let ranking = ranking_page("abc", &Ranking { count: 1, hidden: 0, notice: String::new(), rows: vec![] }, false);
-        assert!(ranking.contains("href=\"/s/abc\""));
-        assert!(ranking.contains("href=\"/s/abc/ranking\""));
-        assert!(ranking.contains("step on"));
+    fn onboarding_has_the_cv_box_and_the_description_box() {
+        let page = onboarding_page(&ui(Lang::En), "", "", None);
+        assert!(page.contains("name=\"cv_text\""));
+        assert!(page.contains("name=\"description\""));
+        assert!(page.contains("id=\"cvfile\""));
+        assert!(page.contains("<html lang=\"en\">"));
     }
 
     #[test]
-    fn ranking_escapes_titles_and_encodes_ids() {
+    fn language_changes_the_words_and_the_html_lang() {
+        let fr = onboarding_page(&ui(Lang::Fr), "", "", None);
+        assert!(fr.contains("<html lang=\"fr\">"));
+        assert!(fr.contains("Trouvons ton prochain emploi"));
+        let de = onboarding_page(&ui(Lang::De), "", "", None);
+        assert!(de.contains("Finden wir deinen nächsten Job"));
+        assert!(!de.contains("Trouvons"));
+    }
+
+    #[test]
+    fn the_selected_country_is_marked() {
+        let page = onboarding_page(&Ui { lang: Lang::Fr, country: "FR".into() }, "", "", None);
+        assert!(page.contains("<option value=\"FR\" selected>"));
+    }
+
+    #[test]
+    fn sidebar_links_only_reachable_steps() {
+        let first = onboarding_page(&ui(Lang::En), "", "", None);
+        assert!(first.contains("class=\"off\""));
+        assert!(!first.contains("href=\"/s/"));
+        let ranking = ranking_page(
+            &ui(Lang::En),
+            "abc",
+            &Ranking { count: 1, hidden: 0, notice: String::new(), rows: vec![] },
+            false,
+        );
+        assert!(ranking.contains("href=\"/s/abc\""));
+        assert!(ranking.contains("href=\"/s/abc/ranking\""));
+        assert!(ranking.contains("aria-current=\"page\""));
+    }
+
+    #[test]
+    fn ranking_shows_stars_and_escapes_titles() {
         let ranking = Ranking { count: 1, hidden: 2, notice: String::new(), rows: vec![row("<img src=x>")] };
-        let page = ranking_page("abc", &ranking, false);
+        let page = ranking_page(&ui(Lang::En), "abc", &ranking, false);
         assert!(!page.contains("<img src=x>"));
         assert!(page.contains("&lt;img src=x&gt;"));
         assert!(page.contains("/s/abc/p/ba-1%2F2"));
-        assert!(page.contains("--p:72"));
+        assert!(page.contains("--s:3.6"));
+        assert!(page.contains("3.6 out of 5"));
         assert!(page.contains("ranking?all=1"));
+        assert!(ranking_page(&ui(Lang::De), "abc", &ranking, false).contains("3.6 von 5"));
+    }
+
+    #[test]
+    fn stars_are_capped_at_five() {
+        assert!(stars(Lang::En, 250, false).contains("--s:5.0"));
+        assert!(stars(Lang::En, 0, false).contains("--s:0.0"));
     }
 
     #[test]
@@ -564,9 +696,10 @@ mod tests {
             tips: vec!["Do <this>".into()],
             summary_suggestion: String::new(),
         };
-        let page = ats_page("s1", "p1", "Job", &report);
+        let page = ats_page(&ui(Lang::En), "s1", "p1", "Job <b>", &report);
         assert!(page.contains("&lt;kubernetes&gt;"));
         assert!(page.contains("Do &lt;this&gt;"));
+        assert!(page.contains("Job &lt;b&gt;"));
         assert!(page.contains("&#10007;"));
         assert!(page.contains("/s/s1/p/p1/letter"));
     }
@@ -590,10 +723,10 @@ mod tests {
             posting: pr(),
             fields: vec![spec("motivation", "a\"b")],
         };
-        let page = letter_page("s", "p", &form, Some(&out));
+        let page = letter_page(&ui(Lang::En), "s", "p", &form, Some(&out));
         assert!(page.contains("Still empty: Motivation"));
         assert!(page.contains("Hallo &lt;script&gt;"));
         assert!(page.contains("a&quot;b"));
-        assert!(!letter_page("s", "p", &form, None).contains("Still empty"));
+        assert!(!letter_page(&ui(Lang::En), "s", "p", &form, None).contains("Still empty"));
     }
 }

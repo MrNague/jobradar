@@ -15,6 +15,7 @@
 mod api;
 mod form;
 mod html;
+mod i18n;
 mod pages;
 mod text;
 mod theme;
@@ -24,7 +25,8 @@ use std::env;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::http::header::SET_COOKIE;
+use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -32,6 +34,7 @@ use serde_json::json;
 
 use crate::api::{Api, ApiError};
 use crate::form::Form;
+use crate::i18n::{country_lang, Lang, Ui};
 use crate::text::urlenc;
 use crate::html::EditorValues;
 
@@ -223,9 +226,70 @@ async fn send(
 //
 // Every page of the flow lives under /s/<session>. GET routes only read.
 // POST routes check the Origin header first (see `guard`).
+// The language comes from two cookies (`lang`, `country`); English by default.
 
-async fn onboarding() -> Html<String> {
-    Html(pages::onboarding_page("", "", None))
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    let all = headers.get("cookie")?.to_str().ok()?;
+    for part in all.split(';') {
+        if let Some((key, value)) = part.trim().split_once('=') {
+            if key == name {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn ui_from(headers: &HeaderMap) -> Ui {
+    let lang = cookie_value(headers, "lang")
+        .and_then(|c| Lang::from_code(&c))
+        .unwrap_or(Lang::En);
+    let country = cookie_value(headers, "country")
+        .filter(|c| country_lang(c).is_some())
+        .unwrap_or_default();
+    Ui { lang, country }
+}
+
+/// The path (and query) of the page the user came from, so that the language
+/// switch returns there. Anything that is not a path on this site becomes "/".
+fn back_path(headers: &HeaderMap) -> String {
+    let referer = headers.get("referer").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if let Some(rest) = referer.split_once("://").map(|(_, r)| r) {
+        if let Some(pos) = rest.find('/') {
+            let path = &rest[pos..];
+            if !path.starts_with("//") && !path.starts_with("/lang") && !path.contains('\n') && !path.contains('\r') {
+                return path.to_string();
+            }
+        }
+    }
+    "/".to_string()
+}
+
+#[derive(Deserialize)]
+struct LangQuery {
+    lang: Option<String>,
+    country: Option<String>,
+}
+
+/// Remembers the language (or the country, which selects its language) and
+/// returns to the page the user was on.
+async fn set_language(headers: HeaderMap, Query(query): Query<LangQuery>) -> Response {
+    let back = back_path(&headers);
+    let mut cookies: Vec<(axum::http::HeaderName, String)> = Vec::new();
+    let year = "Path=/; Max-Age=31536000; SameSite=Lax";
+    if let Some(code) = query.country.as_deref() {
+        if let Some(lang) = country_lang(code) {
+            cookies.push((SET_COOKIE, format!("country={code}; {year}")));
+            cookies.push((SET_COOKIE, format!("lang={}; {year}", lang.code())));
+        }
+    } else if let Some(lang) = query.lang.as_deref().and_then(Lang::from_code) {
+        cookies.push((SET_COOKIE, format!("lang={}; {year}", lang.code())));
+    }
+    (AppendHeaders(cookies), Redirect::to(&back)).into_response()
+}
+
+async fn onboarding(headers: HeaderMap) -> Html<String> {
+    Html(pages::onboarding_page(&ui_from(&headers), "", "", None))
 }
 
 /// Receives the CV and the description, lets the API search, then opens the radar.
@@ -235,16 +299,18 @@ async fn start(
     body: Bytes,
 ) -> Result<Response, UiError> {
     guard(&state, &headers)?;
+    let ui = ui_from(&headers);
+    let api = state.api.with_lang(ui.lang.code());
     let form = Form::parse(&body);
     let cv = form.text("cv_text").replace("\r\n", "\n");
     let description = form.text("description").replace("\r\n", "\n");
-    match state.api.create_session(&cv, &description).await {
+    match api.create_session(&cv, &description).await {
         Ok(info) => Ok(Redirect::to(&format!("/s/{}", urlenc(&info.id))).into_response()),
         // The input is not valid (CV too short...): show the first page again, text kept.
         Err(ApiError::Status {
             status: 400,
             message,
-        }) => Ok(Html(pages::onboarding_page(&cv, &description, Some(&message))).into_response()),
+        }) => Ok(Html(pages::onboarding_page(&ui, &cv, &description, Some(&message))).into_response()),
         Err(other) => Err(other.into()),
     }
 }
@@ -259,7 +325,8 @@ async fn cv_extract(
     if let Err(err) = guard(&state, &headers) {
         return (err.status, Json(json!({ "error": err.message }))).into_response();
     }
-    match state.api.extract_cv(body.to_vec()).await {
+    let api = state.api.with_lang(ui_from(&headers).lang.code());
+    match api.extract_cv(body.to_vec()).await {
         Ok(value) => Json(value).into_response(),
         Err(ApiError::Status { status, message }) => (
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
@@ -276,10 +343,12 @@ async fn cv_extract(
 
 async fn radar(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(sid): Path<String>,
 ) -> Result<Html<String>, UiError> {
-    let info = state.api.session(&sid).await?;
-    Ok(Html(pages::radar_page(&info)))
+    let ui = ui_from(&headers);
+    let info = state.api.with_lang(ui.lang.code()).session(&sid).await?;
+    Ok(Html(pages::radar_page(&ui, &info)))
 }
 
 #[derive(Deserialize)]
@@ -289,20 +358,28 @@ struct RankingQuery {
 
 async fn ranking(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(sid): Path<String>,
     Query(query): Query<RankingQuery>,
 ) -> Result<Html<String>, UiError> {
+    let ui = ui_from(&headers);
     let all = query.all.as_deref() == Some("1");
-    let ranking = state.api.ranking(&sid, all).await?;
-    Ok(Html(pages::ranking_page(&sid, &ranking, all)))
+    let ranking = state.api.with_lang(ui.lang.code()).ranking(&sid, all).await?;
+    Ok(Html(pages::ranking_page(&ui, &sid, &ranking, all)))
 }
 
 async fn job(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((sid, pid)): Path<(String, String)>,
 ) -> Result<Html<String>, UiError> {
-    let posting = state.api.session_posting(&sid, &pid).await?;
-    Ok(Html(pages::job_page(&sid, &posting, None)))
+    let ui = ui_from(&headers);
+    let posting = state
+        .api
+        .with_lang(ui.lang.code())
+        .session_posting(&sid, &pid)
+        .await?;
+    Ok(Html(pages::job_page(&ui, &sid, &posting, None)))
 }
 
 /// Saves the pasted description, then shows the CV analysis.
@@ -313,16 +390,18 @@ async fn save_text(
     body: Bytes,
 ) -> Result<Response, UiError> {
     guard(&state, &headers)?;
+    let ui = ui_from(&headers);
+    let api = state.api.with_lang(ui.lang.code());
     let form = Form::parse(&body);
     let text = form.text("text").replace("\r\n", "\n");
-    match state.api.paste_text(&sid, &pid, &text).await {
+    match api.paste_text(&sid, &pid, &text).await {
         Ok(_) => Ok(Redirect::to(&format!("/s/{}/p/{}/cv", urlenc(&sid), urlenc(&pid))).into_response()),
         Err(ApiError::Status {
             status: 400,
             message,
         }) => {
-            let posting = state.api.session_posting(&sid, &pid).await?;
-            Ok(Html(pages::job_page(&sid, &posting, Some(&message))).into_response())
+            let posting = api.session_posting(&sid, &pid).await?;
+            Ok(Html(pages::job_page(&ui, &sid, &posting, Some(&message))).into_response())
         }
         Err(other) => Err(other.into()),
     }
@@ -330,12 +409,15 @@ async fn save_text(
 
 async fn cv_analysis(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((sid, pid)): Path<(String, String)>,
 ) -> Result<Response, UiError> {
-    match state.api.ats(&sid, &pid).await {
+    let ui = ui_from(&headers);
+    let api = state.api.with_lang(ui.lang.code());
+    match api.ats(&sid, &pid).await {
         Ok(report) => {
-            let posting = state.api.session_posting(&sid, &pid).await?;
-            Ok(Html(pages::ats_page(&sid, &pid, &posting.title, &report)).into_response())
+            let posting = api.session_posting(&sid, &pid).await?;
+            Ok(Html(pages::ats_page(&ui, &sid, &pid, &posting.title, &report)).into_response())
         }
         // No description pasted yet: go back to the page that asks for it.
         Err(ApiError::Status { status: 400, .. }) => Ok(Redirect::to(&format!(
@@ -350,10 +432,12 @@ async fn cv_analysis(
 
 async fn letter_form(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((sid, pid)): Path<(String, String)>,
 ) -> Result<Html<String>, UiError> {
-    let form = state.api.letter_form(&sid, &pid).await?;
-    Ok(Html(pages::letter_page(&sid, &pid, &form, None)))
+    let ui = ui_from(&headers);
+    let form = state.api.with_lang(ui.lang.code()).letter_form(&sid, &pid).await?;
+    Ok(Html(pages::letter_page(&ui, &sid, &pid, &form, None)))
 }
 
 /// Builds the letter from the fields the user filled in. Nothing is sent.
@@ -364,14 +448,16 @@ async fn write_flow_letter(
     body: Bytes,
 ) -> Result<Html<String>, UiError> {
     guard(&state, &headers)?;
+    let ui = ui_from(&headers);
+    let api = state.api.with_lang(ui.lang.code());
     let form = Form::parse(&body);
     let mut fields = std::collections::HashMap::new();
     for (key, value) in form.entries() {
         fields.insert(key.clone(), value.replace("\r\n", "\n"));
     }
-    let out = state.api.write_letter(&sid, &pid, &fields).await?;
-    let blank = state.api.letter_form(&sid, &pid).await?;
-    Ok(Html(pages::letter_page(&sid, &pid, &blank, Some(&out))))
+    let out = api.write_letter(&sid, &pid, &fields).await?;
+    let blank = api.letter_form(&sid, &pid).await?;
+    Ok(Html(pages::letter_page(&ui, &sid, &pid, &blank, Some(&out))))
 }
 
 #[tokio::main]
@@ -386,6 +472,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(onboarding))
+        .route("/lang", get(set_language))
         .route("/start", post(start))
         .route("/cv-extract", post(cv_extract))
         .route("/s/:sid", get(radar))

@@ -127,6 +127,10 @@ The home page is a guided flow in five steps:
    suggested for your CV if you said you have it.
 5. **Cover letter**: a form with fields you fill in; the letter is built from your own words.
 
+The interface starts in English. Pick your country (or a language) in the sidebar and it switches to
+English, French or German. The job board searched is the German one for now, so the country only sets the language.
+The match is shown as 1 to 5 stars.
+
 Nothing is sent to an employer in this flow. The older page that previews and sends an e-mail
 is still available at `/classic`.
 

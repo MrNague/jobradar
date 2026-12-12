@@ -6,16 +6,17 @@ A field left empty is reported in `missing`, never filled with an invented text.
 """
 from __future__ import annotations
 
+from .messages import tr
 from .models import JobPosting, Profile
 
 FIELDS = (
-    ("sender", "Dein Name", "text", "Wie im Lebenslauf."),
-    ("recipient", "Anrede", "text", "Zum Beispiel: Sehr geehrte Frau Müller, – oder: Sehr geehrte Damen und Herren,"),
-    ("motivation", "Warum diese Stelle und dieses Unternehmen?", "area", "Zwei bis drei Sätze, die nur auf diese Firma passen."),
-    ("proof", "Welches Projekt oder welche Erfahrung belegt deine Eignung?", "area", "Ein konkretes Projekt mit Werkzeugen und Ergebnis."),
-    ("skills", "Passende Kenntnisse", "text", "Nur Dinge, die du wirklich kannst."),
-    ("availability", "Verfügbarkeit", "text", "Stunden pro Woche und Starttermin."),
-    ("extra", "Noch etwas? (optional)", "area", "Zum Beispiel Studienort, Umzug, Sprachen."),
+    ("sender", "text"),
+    ("recipient", "text"),
+    ("motivation", "area"),
+    ("proof", "area"),
+    ("skills", "text"),
+    ("availability", "text"),
+    ("extra", "area"),
 )
 REQUIRED = ("sender", "recipient", "motivation", "proof")
 
@@ -33,17 +34,17 @@ def default_fields(posting: JobPosting, profile: Profile, matched: tuple[str, ..
     }
 
 
-def field_specs(values: dict[str, str]) -> list[dict]:
+def field_specs(values: dict[str, str], lang: str = "en") -> list[dict]:
     return [
-        {"key": key, "label": label, "kind": kind, "hint": hint,
+        {"key": key, "label": tr(lang, "f_" + key), "kind": kind, "hint": tr(lang, "h_" + key),
          "required": key in REQUIRED, "value": values.get(key, "")}
-        for key, label, kind, hint in FIELDS
+        for key, kind in FIELDS
     ]
 
 
-def render_letter(posting: JobPosting, values: dict[str, str]) -> dict:
+def render_letter(posting: JobPosting, values: dict[str, str], lang: str = "en") -> dict:
     get = lambda k: values.get(k, "").strip()  # noqa: E731
-    missing = [label for key, label, _kind, _hint in FIELDS if key in REQUIRED and not get(key)]
+    missing = [tr(lang, "f_" + key) for key, _kind in FIELDS if key in REQUIRED and not get(key)]
 
     company = posting.company.strip()
     target = f"bei {company} " if company else ""
