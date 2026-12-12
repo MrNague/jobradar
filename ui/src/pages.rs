@@ -77,8 +77,15 @@ fn header(ui: &Ui, w: &Where) -> String {
     format!(
         "<header class=\"top\"><div class=\"wrap bar\"><a class=\"brand\" href=\"/\">Job<span>Radar</span></a>\
          <nav class=\"nav\" aria-label=\"Steps\"><ul>{items}</ul></nav>\
-         <a class=\"btn small\" href=\"/start\">{}</a></div></header>",
-        t(l, button)
+         <div class=\"actions\"><a class=\"btn small\" href=\"/start\">{}</a>\
+         <button type=\"button\" class=\"theme\" id=\"theme-toggle\" aria-label=\"{}\" title=\"{}\">\
+         <svg class=\"moon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z\"/></svg>\
+         <svg class=\"sun\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/>\
+         <path d=\"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4\"/></svg>\
+         </button></div></div></header>",
+        t(l, button),
+        t(l, "theme"),
+        t(l, "theme")
     )
 }
 
@@ -108,7 +115,9 @@ fn page(ui: &Ui, w: &Where, title: &str, inner: &str) -> String {
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{} - JobRadar</title><style>{}</style></head><body>{}{}{}\
+         <title>{} - JobRadar</title><style>{}</style>\
+         <script>try{{if(localStorage.getItem('jr-theme')==='dark'){{document.documentElement.setAttribute('data-theme','dark');}}}}catch(e){{}}</script>\
+         </head><body>{}{}{}\
          <div class=\"overlay\" id=\"overlay\" role=\"status\"><div><div class=\"spin\"></div>\
          <p id=\"overlay-text\"></p></div></div><script>{}</script></body></html>",
         ui.lang.code(),

@@ -357,6 +357,7 @@ pub const TABLE: &[(&str, [&str; 3])] = &[
     ]),
     ("ft_project", ["Project", "Projet", "Projekt"]),
     ("ft_built", ["Built by", "Créé par", "Entwickelt von"]),
+    ("theme", ["Switch light or dark mode", "Changer entre mode clair et sombre", "Zwischen hellem und dunklem Modus wechseln"]),
     ("required", ["required", "obligatoire", "Pflichtfeld"]),
 ];
 
